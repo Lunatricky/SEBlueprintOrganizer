@@ -58,8 +58,9 @@ namespace SEBlueprintOrganizer.Core
 
     /// <summary>
     /// Single backup policy: every write to a blueprint snapshots its folder here first. Store: Blueprints\.history beside local (the game never
-    /// lists it; the indexer skips it). Archives are 7-Zip when 7z.exe is found, else Zip. Retention is per family: the latest snapshot of the family's newest blueprint (by bp.sbc time) is kept, and, when the
-    /// blueprint just snapshotted is not that newest one, also the latest snapshot of that blueprint (at most 2).
+    /// lists it; the indexer skips it). Archives are 7-Zip when 7z.exe is found, else Zip. Retention is per family: the latest snapshot of the family's newest FULL blueprint (by bp.sbc time; a newer "Part of"
+    /// subgrid part does not count) is kept, and, when the blueprint just snapshotted is not that one, also the latest snapshot of that blueprint, or of
+    /// the newer part (at most 2). The family is the resolved one (grid identity) when <see cref="KeptLookup"/> is set.
     /// </summary>
     public class HistoryStore
     {
@@ -71,6 +72,13 @@ namespace SEBlueprintOrganizer.Core
         public string SevenZip { get; private set; }
         /// <summary>Family of a blueprint folder (the window passes the index's family). Default: sidecar family, else the name without version suffixes.</summary>
         public Func<string, string> FamilyOf;
+        /// <summary>
+        /// v12d: the resolved family (grid identity, subgrid parts) by name: its members newest first and which of them are only a part of another. When set,
+        /// <see cref="Prune"/> follows it: the newest FULL blueprint's snapshot is kept even when a newer part exists, family members come from every
+        /// folder of the library (not only the notes file's family), and a snapshot of a blueprint that is alive in another family is never pruned.
+        /// null, or null for the family: the older rule (own family, newest blueprint) applies.
+        /// </summary>
+        public Func<string, KeptFamily> KeptLookup;
 
         static readonly object Gate = new object();
 
@@ -297,8 +305,9 @@ namespace SEBlueprintOrganizer.Core
         }
 
         /// <summary>
-        /// Retention per family (Daniel's rule): keep the latest snapshot of the family's newest blueprint (newest by bp.sbc time), and, when the
-        /// blueprint just snapshotted is not that newest one, also the latest snapshot of that blueprint. At most KeepPerFamily (2), plus the
+        /// Retention per family (Daniel's rule): keep the latest snapshot of the family's newest FULL blueprint (newest by bp.sbc time; v12d: a
+        /// newer "Part of" subgrid part does not count, and its own latest snapshot is kept too), and, when the blueprint just snapshotted is not that one,
+        /// also the latest snapshot of that blueprint. At most KeepPerFamily (2), plus the
         /// protected ids (delete batches, the snapshot a restore puts back). A snapshot of a blueprint that no longer exists and is not a delete
         /// snapshot is dropped; a delete snapshot is kept while no later snapshot of that blueprint exists, so a deleted blueprint can be put back.
         /// </summary>
@@ -311,8 +320,20 @@ namespace SEBlueprintOrganizer.Core
         {
             var list = List(family);   // newest first
             var keep = new HashSet<string>(protect ?? new string[0], StringComparer.OrdinalIgnoreCase);
-            var members = LibraryEntries().Where(e => string.Equals(e.Family, family, StringComparison.OrdinalIgnoreCase))
-                .OrderByDescending(e => e.SbcTicks).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase).ToList();
+            var lib = LibraryEntries();
+            KeptFamily kept = null;
+            try { if (KeptLookup != null) kept = KeptLookup(family); } catch (Exception ex) { Log.Warn("Kept lookup failed, using the own family: " + ex.Message); }
+            if (kept != null && kept.Members.Count == 0) kept = null;
+            // v12d: with the resolved family the members are its blueprints (newest first); a snapshot whose blueprint lives in the library but in another
+            // family (an older .history folder of its own family) is left alone
+            var members = kept != null ? kept.Members.Where(m => m.Path != null).ToList()
+                : lib.Where(e => string.Equals(e.Family, family, StringComparison.OrdinalIgnoreCase)).OrderByDescending(e => e.SbcTicks).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase).ToList();
+            var elsewhere = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (kept != null)
+            {
+                var mine = new HashSet<string>(members.Select(e => NormRel(LibraryScan.RelPath(LocalRoot, e.Path))), StringComparer.OrdinalIgnoreCase);
+                foreach (var e in lib) { var r = NormRel(LibraryScan.RelPath(LocalRoot, e.Path)); if (!mine.Contains(r)) elsewhere.Add(r); }
+            }
             var live = new HashSet<string>(members.Select(e => NormRel(LibraryScan.RelPath(LocalRoot, e.Path))), StringComparer.OrdinalIgnoreCase);
             // a snapshot taken before its blueprint was moved has the old relPath: follow it to the moved folder when exactly one live
             // blueprint of the family has that folder name
@@ -337,7 +358,9 @@ namespace SEBlueprintOrganizer.Core
             }
             else
             {
-                var newestRel = NormRel(LibraryScan.RelPath(LocalRoot, members[0].Path));
+                // v12d: the newest FULL blueprint (a newer "Part of" part is not it); without the resolved family that is the newest one
+                var fullE = kept != null ? (kept.NewestFull ?? members[0]) : members[0];
+                var newestRel = NormRel(LibraryScan.RelPath(LocalRoot, fullE.Path));
                 var newestSnap = latestOf(newestRel);
                 if (newestSnap != null) keep.Add(newestSnap.Id);
                 var edited = just;
@@ -351,6 +374,13 @@ namespace SEBlueprintOrganizer.Core
                     var editedSnap = latestOf(edited);
                     if (editedSnap != null) keep.Add(editedSnap.Id);
                 }
+                else if (kept != null && kept.NewestIsPart && KeepPerFamily >= 2)
+                {
+                    // the newest blueprint is a part of the full one: its latest snapshot stays too
+                    var partSnap = latestOf(NormRel(LibraryScan.RelPath(LocalRoot, kept.Newest.Path)));
+                    if (partSnap != null) keep.Add(partSnap.Id);
+                }
+                foreach (var i in list.Where(i => elsewhere.Contains(rel(i)))) keep.Add(i.Id);
                 // deleted blueprints: keep the newest delete snapshot of each, until a later snapshot of it exists
                 foreach (var g in list.Where(i => !live.Contains(rel(i))).GroupBy(rel, StringComparer.OrdinalIgnoreCase))
                 {
@@ -359,7 +389,7 @@ namespace SEBlueprintOrganizer.Core
                 }
                 // never more than KeepPerFamily unless protected: drop the oldest unprotected kept ones (never the one just made)
                 var justId = just != null ? list.FirstOrDefault(i => string.Equals(NormRel(i.RelPath), just, StringComparison.OrdinalIgnoreCase)) : null;
-                var keptOrdered = list.Where(i => keep.Contains(i.Id)).ToList();
+                var keptOrdered = list.Where(i => keep.Contains(i.Id) && !elsewhere.Contains(rel(i))).ToList();
                 while (keptOrdered.Count > KeepPerFamily)
                 {
                     var drop = keptOrdered.LastOrDefault(i => (protect == null || !protect.Contains(i.Id)) && (justId == null || i.Id != justId.Id));

@@ -101,7 +101,9 @@ namespace SEBlueprintOrganizer
         void Start()
         {
             H = P.History;
-            H.FamilyOf = d => { var e = Idx == null ? null : Idx.Find(d); return e == null ? null : e.Family; };
+            // v12d: snapshots go to the RESOLVED family's folder (grid identity, like the library table); retention follows the resolved family
+            H.FamilyOf = d => { var e = Idx == null ? null : Idx.Find(d); return e == null ? null : FamilyOf(e); };
+            H.KeptLookup = name => { var k = Kept; return k == null ? null : k.Family(name); };
             Up = new ScriptUpdater(S, H) { FamilyOf = H.FamilyOf };
             RefreshProjectInfo();
             LoadWorkshop();
@@ -402,6 +404,7 @@ namespace SEBlueprintOrganizer
             FamPlace = FamilyResolver.Resolve(Entries, Dups);   // v11: one family resolution for the library table and the Duplicates tab
             Parts = SubgridParts.BestLinks(SubgridParts.Find(Entries));   // v12: blueprints that are only a subgrid / part of a fuller one
             SubgridParts.MarkDocked(Parts.Values, FamPlace);   // v12b: a part in a different family is "Docked in X"
+            Kept = new KeptContext(Entries, FamPlace, Parts);   // v12d: kept versions (newest full blueprint + newest part) of the resolved families
             _dupStatus.Clear();
             foreach (var g in Dups)
                 foreach (var m in g.Members)
@@ -433,6 +436,8 @@ namespace SEBlueprintOrganizer
         /// <summary>v12: part path -> the fuller blueprint it is only a subgrid / part of.</summary>
         internal Dictionary<string, PartLink> Parts = new Dictionary<string, PartLink>(StringComparer.OrdinalIgnoreCase);
         internal Dictionary<string, FamilyPlacement> FamPlace = new Dictionary<string, FamilyPlacement>(StringComparer.OrdinalIgnoreCase);
+        /// <summary>v12d: the resolved families and parts as of the last reload (snapshot retention, "Show only kept", keep-newest plans).</summary>
+        internal KeptContext Kept;
         internal string FamilyOf(BpEntry e) { return FamilyResolver.FamilyOf(FamPlace, e); }
         internal FamilyPlacement PlacementOf(BpEntry e) { FamilyPlacement p; return e != null && e.Path != null && FamPlace.TryGetValue(e.Path, out p) ? p : null; }
         internal string DupStatus(BpEntry e) { string s; return _dupStatus.TryGetValue(e.Path, out s) ? s : ""; }
@@ -1214,7 +1219,7 @@ namespace SEBlueprintOrganizer
             Bg("Snapshot of " + Plural.N(list.Count, "blueprint"), () =>
             {
                 var done = 0;
-                foreach (var e in list) { H.Snapshot(e.Path, "Manual snapshot", e.Family); done++; Progress("Snapshot " + done + " of " + list.Count); }
+                foreach (var e in list) { H.Snapshot(e.Path, "Manual snapshot", FamilyOf(e)); done++; Progress("Snapshot " + done + " of " + list.Count); }
                 return done;
             }, n => SetStatus("Snapshot of " + Plural.N(n, "blueprint") + " in " + H.Root));
         }
@@ -1309,7 +1314,7 @@ namespace SEBlueprintOrganizer
 
         internal void SnapshotNow(BpEntry e)
         {
-            Bg("Snapshot of " + e.Name, () => H.Snapshot(e.Path, "Manual snapshot", e.Family),
+            Bg("Snapshot of " + e.Name, () => H.Snapshot(e.Path, "Manual snapshot", FamilyOf(e)),
                 s => SetStatus("Snapshot " + s.ArchiveName + " (" + FmtSize(s.PackedBytes) + ")"));
         }
 

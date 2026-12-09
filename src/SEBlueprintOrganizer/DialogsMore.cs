@@ -13,6 +13,21 @@ namespace SEBlueprintOrganizer
 
     partial class BlueprintChooser
     {
+        KeptContext _keptCtx; int _keptCount = -1; DateTime _keptStamp;
+
+        /// <summary>v12d: the resolved families and subgrid parts of the library (built once per index state), so "kept" skips a newer part.</summary>
+        KeptContext KeptCtx()
+        {
+            var n = _index.Entries.Count;
+            var stamp = _index.Entries.Count == 0 ? DateTime.MinValue : new DateTime(_index.Entries.Max(e => e.SbcTicks), DateTimeKind.Utc);
+            if (_keptCtx == null || _keptCount != n || _keptStamp != stamp)
+            {
+                try { _keptCtx = KeptContext.For(_index.Entries); } catch (Exception ex) { Log.Warn("Kept versions: " + ex.Message); _keptCtx = null; }
+                _keptCount = n; _keptStamp = stamp;
+            }
+            return _keptCtx;
+        }
+
         List<Row> FamilyRows(List<Row> filtered)
         {
             var byPath = filtered.ToDictionary(r => r.E.Path, r => r, StringComparer.OrdinalIgnoreCase);
@@ -32,8 +47,9 @@ namespace SEBlueprintOrganizer
                 var members = f.Members;
                 if (_onlyKept.Checked)
                 {
-                    var newest = full.Newest;
-                    members = members.Where(m => m == newest || m.Canonical || Families.ProtectReason(m, all) != null).ToList();
+                    var ctx = KeptCtx();
+                    var newest = full.NewestFull(ctx);   // v12d: a newer "Part of" part is not the newest version; it is kept as well
+                    members = members.Where(m => m == newest || m.Canonical || Families.ProtectReason(m, all) != null || (ctx != null && ctx.KeptReason(m) != null)).ToList();
                 }
                 var withSc = full.Members.Where(m => m.HasSidecar).Select(m => m.Name).ToList();
                 var head = f.Name + "  —  " + full.Members.Count + " version" + (full.Members.Count == 1 ? "" : "s") + " · " + BlueprintIndex.FormatBytes(full.Bytes) + " on disk · "
@@ -56,7 +72,7 @@ namespace SEBlueprintOrganizer
         {
             var f = CurrentFamily();
             if (f == null || _pusher == null) return;
-            ConfirmAndDelete(Families.KeepNewest(f, _index.Entries));
+            ConfirmAndDelete(Families.KeepNewest(f, _index.Entries, KeptCtx()));
         }
 
         void FamCanonical()
@@ -87,7 +103,7 @@ namespace SEBlueprintOrganizer
             using (var d = OlderThanDialog(f.Name, def))
             {
                 if (d.ShowDialog(this) != DialogResult.OK) return;
-                ConfirmAndDelete(Families.OlderThan(f, _index.Entries, (DateTime)d.Tag));
+                ConfirmAndDelete(Families.OlderThan(f, _index.Entries, (DateTime)d.Tag, KeptCtx()));
             }
         }
 

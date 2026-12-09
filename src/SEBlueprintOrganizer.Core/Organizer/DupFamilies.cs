@@ -44,8 +44,19 @@ namespace SEBlueprintOrganizer.Core
         public IEnumerable<DupRow> Duplicates { get { return Rows.Where(r => r.IsDuplicate); } }
         public IEnumerable<DupRow> Older { get { return Rows.Where(r => r.IsOlder); } }
         public int OlderCount { get { return Rows.Count(r => r.IsOlder); } }
-        /// <summary>The newest version of the family (any kind); it is never an older version.</summary>
-        public BpEntry Newest { get { return Rows.Count == 0 ? null : Rows.OrderByDescending(r => r.E.SbcTicks).First().E; } }
+        /// <summary>
+        /// The newest version of the family; it is never an older version. v12d: a newer "Part of" subgrid part and a companion row (the full blueprint of
+        /// another family) are skipped, so a newer part never makes the full blueprint an "older version"; the newest of all rows only when nothing else is left.
+        /// </summary>
+        public BpEntry Newest
+        {
+            get
+            {
+                if (Rows.Count == 0) return null;
+                var full = Rows.Where(r => !r.IsPart && !r.Companion).OrderByDescending(r => r.E.SbcTicks).FirstOrDefault();
+                return (full ?? Rows.OrderByDescending(r => r.E.SbcTicks).First()).E;
+            }
+        }
         public int ExactCount { get { return Rows.Count(r => r.Kind == DupKind.Exact); } }
         public int PartCount { get { return Rows.Count(r => r.IsPart); } }
         public int DockedCount { get { return Rows.Count(r => r.IsDocked); } }
@@ -162,8 +173,8 @@ namespace SEBlueprintOrganizer.Core
                 if (r.Kind == DupKind.Baseline)
                 {
                     if (r.E.Canonical) r.Why = "canonical (kept)";
+                    else if (isWhole) r.Why = "the full blueprint (kept)  ·  " + (f.Rows.Any(x => x.PartOf != null && x.PartOf.Whole != null && string.Equals(x.PartOf.Whole.Path, r.E.Path, StringComparison.OrdinalIgnoreCase) && x.E.SbcTicks > r.E.SbcTicks) ? "newer, but only a part of it: " : "only a part of it: ") + string.Join(", ", partNames);
                     else if (ReferenceEquals(r.E, newest)) r.Why = "newest (kept)";
-                    else if (isWhole) r.Why = "the full blueprint (kept)  ·  newer, but only a part of it: " + string.Join(", ", partNames);
                     else r.Why = "newest of its " + (r.Group != null && r.Group.Exact ? "exact copies" : "near matches") + " (kept)  ·  the family has a newer version: " + (newest == null ? "?" : newest.Name);
                     if (r.Placement != null && r.Placement.ByGrid) r.Why += "  ·  grouped by grid identity, own family: " + r.Placement.Own;
                     continue;

@@ -28,7 +28,7 @@ namespace SEBlueprintOrganizer
             var dir = FindBp(p, idx, a.Pos[0]);
             var proj = p.S.Find(a.Get("--code"));
             if (proj == null) { Console.Error.WriteLine(a.Get("--code") + " is not an open project"); return 1; }
-            p.History.FamilyOf = FamilyLookup(idx);
+            WireHistory(p.History, idx);
             var picks = PbTagging.ParsePicks(a.Get("--pb"));
             bool replace = a.Has("--force");
             var r = PbTagging.Tag(p.History, dir, proj, picks, p.S.Projects, a.Has("--dry-run"), null, replace);
@@ -50,7 +50,8 @@ namespace SEBlueprintOrganizer
             if (!r.Ok) return r.NeedsConfirm ? 2 : 1;
             if (a.Has("--push") && !a.Has("--dry-run"))
             {
-                var up = new ScriptUpdater(p.S, p.History) { FamilyOf = FamilyLookup(idx) };
+                WireHistory(p.History, idx);
+                var up = new ScriptUpdater(p.S, p.History) { FamilyOf = p.History.FamilyOf };
                 var u = up.Update(dir, new UpdateOptions { Codes = new List<string> { proj.Code } });
                 Console.WriteLine("Update scripts: " + u.Status.ToUpperInvariant() + " - " + u.Message);
                 return u.Status == "Failed" ? 1 : 0;
@@ -106,7 +107,7 @@ namespace SEBlueprintOrganizer
                     var ans = Console.ReadLine();
                     if (ans == null || !ans.Trim().StartsWith("y", StringComparison.OrdinalIgnoreCase)) return 2;
                 }
-                p.History.FamilyOf = FamilyLookup(all);
+                WireHistory(p.History, all);
                 var stop = new BatchStop();
                 BatchResult<BpEntry> batch;
                 using (CliStop.Watch(stop)) batch = ProjectionsLibrary.CleanNestedBatch(p.History, libRows, a.Has("--dry-run"), null, stop);
@@ -123,7 +124,7 @@ namespace SEBlueprintOrganizer
             var dir = FindBp(p, idx, a.Pos[0]);
             var mode = a.Get("--projector") != null ? ProjectionClean.Selected : a.Has("--all") ? ProjectionClean.All : ProjectionClean.Nested;
             var sel = mode == ProjectionClean.Selected ? PbTagging.ParsePicks(a.Get("--projector")) : null;
-            p.History.FamilyOf = FamilyLookup(idx);
+            WireHistory(p.History, idx);
             var r = Projections.Clean(p.History, dir, mode, sel, a.Has("--dry-run"));
             Console.WriteLine(r.Name + ": " + r.Status.ToUpperInvariant() + " - " + r.Message);
             return r.Ok ? 0 : 1;
@@ -167,7 +168,7 @@ namespace SEBlueprintOrganizer
                 Console.WriteLine(File.Exists(t) ? t + "  (" + BlueprintIndex.FormatBytes(new FileInfo(t).Length) + ")" : "no thumb.png in " + dir);
                 return File.Exists(t) ? 0 : 2;
             }
-            p.History.FamilyOf = FamilyLookup(idx);
+            WireHistory(p.History, idx);
             var r = Thumbs.Set(p.History, dir, Path.GetFullPath(a.Get("--set")), a.Has("--dry-run"));
             Console.WriteLine(r.Name + ": " + r.Status.ToUpperInvariant() + " - " + r.Message);
             return r.Ok ? 0 : 1;

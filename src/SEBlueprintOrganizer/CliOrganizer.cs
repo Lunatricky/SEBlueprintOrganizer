@@ -107,9 +107,32 @@ SE Blueprint Organizer (library under BlueprintsDir, any folder depth; snapshots
             throw new FileNotFoundException("Blueprint not found: " + arg);
         }
 
+        /// <summary>v12d: the folder's RESOLVED family (grid identity, like the library table); its own family when the resolution fails.</summary>
         static Func<string, string> FamilyLookup(BlueprintIndex idx)
         {
-            return d => { var e = idx.Find(d); return e == null ? null : e.Family; };
+            var ctx = KeptCtxOf(idx);
+            return d =>
+            {
+                var e = idx.Find(d); if (e == null) return null;
+                try { var c = ctx.Value; return c == null ? e.Family : (c.FamilyOf(e) ?? e.Family); } catch { return e.Family; }
+            };
+        }
+
+        static Lazy<KeptContext> KeptCtxOf(BlueprintIndex idx)
+        {
+            return new Lazy<KeptContext>(() => { try { return KeptContext.For(idx.Entries); } catch (Exception ex) { Log.Warn("Kept versions: " + ex.Message); return null; } });
+        }
+
+        /// <summary>v12d: snapshots go to the resolved family's folder and its retention follows the resolved family (newest full blueprint + newest part).</summary>
+        static void WireHistory(HistoryStore h, BlueprintIndex idx)
+        {
+            var ctx = KeptCtxOf(idx);
+            h.FamilyOf = d =>
+            {
+                var e = idx.Find(d); if (e == null) return null;
+                try { var c = ctx.Value; return c == null ? e.Family : (c.FamilyOf(e) ?? e.Family); } catch { return e.Family; }
+            };
+            h.KeptLookup = name => { var c = ctx.Value; return c == null ? null : c.Family(name); };
         }
 
         static string B5Text(B5State s)
@@ -210,7 +233,8 @@ SE Blueprint Organizer (library under BlueprintsDir, any folder depth; snapshots
                 Codes = a.Get("--code") != null ? CommaList(a.Get("--code")) : withCodes != null && withCodes.Count > 0 ? withCodes : null,
                 ResetOwnSections = a.Has("--reset-own"), WipeAll = a.Has("--wipe-all-customdata"), Force = a.Has("--force"), DryRun = a.Has("--dry-run"),
             };
-            var up = new ScriptUpdater(p.S, p.History) { FamilyOf = FamilyLookup(idx) };
+            WireHistory(p.History, idx);
+            var up = new ScriptUpdater(p.S, p.History) { FamilyOf = p.History.FamilyOf };
             // with several scripts, each blueprint gets the ones it carries (all of them with --all-with A,B; the carried subset with --any), one snapshot each
             var carried = idx.Entries.GroupBy(e => e.Path, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
             Func<string, List<string>> codesFor = o.Codes == null || o.Codes.Count < 2 || a.Get("--code") != null ? (Func<string, List<string>>)null : d => { BpEntry en; return carried.TryGetValue(d, out en) ? UpdatePlan.CodesFor(en, o.Codes) : null; };
@@ -369,7 +393,8 @@ SE Blueprint Organizer (library under BlueprintsDir, any folder depth; snapshots
             var idx = LibIndex(p, a);
             var dir = FindBp(p, idx, a.Pos[0]);
             var e = idx.Find(dir);
-            var s = p.History.Snapshot(dir, "Manual snapshot", e == null ? null : e.Family);
+            WireHistory(p.History, idx);
+            var s = p.History.Snapshot(dir, "Manual snapshot", e == null ? null : p.History.FamilyOf(dir));
             Console.WriteLine(s.Id + "  " + BlueprintIndex.FormatBytes(s.OriginalBytes) + " -> " + BlueprintIndex.FormatBytes(s.PackedBytes) + " (" + s.Format + ")");
             return 0;
         }

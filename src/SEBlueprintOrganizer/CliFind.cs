@@ -185,7 +185,8 @@ Workshop scripts, project finder, find blueprints:
                     var ans = Console.ReadLine();
                     if (ans == null || !ans.Trim().StartsWith("y", StringComparison.OrdinalIgnoreCase)) return 2;
                 }
-                var fam = FamilyLookup(idx);
+                WireHistory(p.History, idx);
+            var fam = p.History.FamilyOf;
                 int bad = 0, n = 0;
                 foreach (var g in todo.GroupBy(l => l.E.Path, StringComparer.OrdinalIgnoreCase))
                 {
@@ -253,7 +254,7 @@ Workshop scripts, project finder, find blueprints:
                 var ans = Console.ReadLine();
                 if (ans == null || !ans.Trim().StartsWith("y", StringComparison.OrdinalIgnoreCase)) return 2;
             }
-            p.History.FamilyOf = FamilyLookup(idx);
+            WireHistory(p.History, idx);
             var results = a.Has("--mark") ? BulkWorkshop.Link(p.History, picks, dry) : BulkWorkshop.Update(p.History, picks, dry);
             foreach (var r in results) Console.WriteLine("  " + r);
             Console.WriteLine(results.Count(r => r.Ok) + " of " + results.Count + " ok");
@@ -339,7 +340,8 @@ Workshop scripts, project finder, find blueprints:
                 return bad == 0 ? 0 : 1;
             }
             var results = new List<GridUpdateResult>();
-            var fam = FamilyLookup(idx);
+            WireHistory(p.History, idx);
+            var fam = p.History.FamilyOf;
             var up = new ScriptUpdater(p.S, p.History) { FamilyOf = fam };
             foreach (var g in groups)
             {

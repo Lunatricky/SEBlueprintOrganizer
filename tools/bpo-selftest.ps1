@@ -246,7 +246,7 @@ Check "compare: Bushy and Survey Drone are the same build" ($r.Code -eq 0 -and $
 $r = Run @('compare', 'Ships/Bushy', 'Weapons/chip_1')
 Check "compare: different blueprints reported (exit 2)" ($r.Code -eq 2 -and $r.Out -match 'different:' -and $r.Out -match 'Grids:') $r.Out
 $snapLine = (Run @('history')).Out -split "`n" | Where-Object { $_ -match 'Before Clear projections' } | Select-Object -First 1
-$sid = ([regex]::Match($snapLine, '\s(\S+/\S+)\s')).Groups[1].Value
+$sid = ([regex]::Match($snapLine, '\d\d:\d\d:\d\d\s+(.+?/\d{8}-\d{6}-\d+_.+?)\s{2,}')).Groups[1].Value   # v12d: the family folder (resolved: Carrier is an exact copy of Carrier 2) can contain a space
 $r = Run @('compare', 'Synthetic/Carrier', '--snapshot', $sid)
 Check "compare with a snapshot shows the removed projection" ($r.Code -eq 2 -and $r.Out -match 'only in A' -and $r.Out -match 'Bomblet') $r.Out
 

@@ -19,6 +19,8 @@ namespace SEBlueprintOrganizer.Core
         public BpEntry Canonical { get { return Members.FirstOrDefault(m => m.Canonical); } }
         public long Bytes { get { return Members.Sum(m => m.FolderBytes); } }
         public BpEntry Newest { get { return Members.FirstOrDefault(); } }
+        /// <summary>v12d: the newest FULL blueprint: a newer "Part of" subgrid part is skipped (the newest overall without a context).</summary>
+        public BpEntry NewestFull(KeptContext ctx) { return ctx == null ? Newest : ctx.NewestFull(Members); }
     }
 
     public class DeletePlan
@@ -84,14 +86,14 @@ namespace SEBlueprintOrganizer.Core
             return null;
         }
 
-        static DeletePlan Plan(FamilyInfo f, IEnumerable<BpEntry> all, Func<BpEntry, bool> delete)
+        static DeletePlan Plan(FamilyInfo f, IEnumerable<BpEntry> all, Func<BpEntry, bool> delete, KeptContext ctx = null)
         {
             var p = new DeletePlan { Family = f.Name };
             var allList = all.ToList();
             foreach (var m in f.Members)
             {
                 if (!delete(m)) { p.Keep.Add(m); continue; }
-                var why = ProtectReason(m, allList);
+                var why = ProtectReason(m, allList) ?? (ctx == null ? null : ctx.KeptReason(m));
                 if (why != null) { p.Protected.Add(new KeyValuePair<BpEntry, string>(m, why)); p.Keep.Add(m); continue; }
                 p.Delete.Add(m);
             }
@@ -100,11 +102,24 @@ namespace SEBlueprintOrganizer.Core
             return p;
         }
 
-        /// <summary>Keep the canonical one (if any) and the newest; delete the rest.</summary>
-        public static DeletePlan KeepNewest(FamilyInfo f, IEnumerable<BpEntry> all)
+        /// <summary>
+        /// v12d: the context that knows the resolved families and subgrid parts. Null builds it from <paramref name="all"/> (falls back to none when it cannot).
+        /// </summary>
+        static KeptContext CtxOf(KeptContext ctx, IEnumerable<BpEntry> all)
+        {
+            if (ctx != null) return ctx;
+            try { return KeptContext.For(all); } catch (Exception ex) { Log.Warn("Kept versions: " + ex.Message); return null; }
+        }
+
+        /// <summary>
+        /// Keep the canonical one (if any) and the newest; delete the rest. v12d: when the newest is only a "Part of" subgrid part, the newest full
+        /// blueprint is kept as well, and is never deleted.
+        /// </summary>
+        public static DeletePlan KeepNewest(FamilyInfo f, IEnumerable<BpEntry> all, KeptContext ctx = null)
         {
             var newest = f.Newest;
-            return Plan(f, all, m => m != newest && !m.Canonical);
+            ctx = CtxOf(ctx, all);
+            return Plan(f, all, m => m != newest && !m.Canonical, ctx);
         }
 
         public static DeletePlan KeepSelected(FamilyInfo f, IEnumerable<BpEntry> all, ICollection<string> keepNames)
@@ -112,9 +127,10 @@ namespace SEBlueprintOrganizer.Core
             return Plan(f, all, m => !keepNames.Contains(m.Name, StringComparer.OrdinalIgnoreCase));
         }
 
-        public static DeletePlan OlderThan(FamilyInfo f, IEnumerable<BpEntry> all, DateTime localCutoff)
+        /// <summary>v12d: never selects the newest full blueprint of a family whose newest blueprint is only a part of it.</summary>
+        public static DeletePlan OlderThan(FamilyInfo f, IEnumerable<BpEntry> all, DateTime localCutoff, KeptContext ctx = null)
         {
-            return Plan(f, all, m => m.Changed < localCutoff);
+            return Plan(f, all, m => m.Changed < localCutoff, CtxOf(ctx, all));
         }
 
         /// <summary>Deflates up to 4 MB of each folder and scales up. Good enough for "about".</summary>

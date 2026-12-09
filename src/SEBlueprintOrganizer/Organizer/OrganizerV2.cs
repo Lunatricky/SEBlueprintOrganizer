@@ -463,7 +463,7 @@ namespace SEBlueprintOrganizer
             foreach (var x in near) items.Add(new Choice { E = x, Text = "Duplicate  " + x.RelPath + "  (" + x.Blocks.ToString("N0") + " blocks)" });
             foreach (var x in f.Entries.Where(x => x != a && !fam.Contains(x) && !near.Contains(x)).OrderBy(x => x.RelPath, StringComparer.OrdinalIgnoreCase)) items.Add(new Choice { E = x, Text = x.RelPath });
             _with.Items.AddRange(items.ToArray());
-            var pre = items.FirstOrDefault(c => (snap != null && c.S != null && c.S.Id == snap.Id) || (b != null && c.E == b)) ?? items.FirstOrDefault(c => c.E != null && fam.Contains(c.E)) ?? items.FirstOrDefault();
+            var pre = items.FirstOrDefault(c => (snap != null && c.S != null && c.S.Id == snap.Id) || (b != null && c.E == b)) ?? items.FirstOrDefault(c => c.E != null && fam.Contains(c.E) && !(f.Kept != null && f.Kept.IsPart(c.E))) ?? items.FirstOrDefault(c => c.E != null && fam.Contains(c.E)) ?? items.FirstOrDefault();   // v12d: preselect a full version, not a part
             if (pre != null) _with.SelectedItem = pre;
             ShowPic(_pa, OrganizerForm.ImageFrom(Thumbs.Read(a.Path)));
             if (snap != null || b != null) Shown += (o, ev) => Run();

@@ -210,6 +210,8 @@ Recipes (recipe.json next to a project's blueprint-organizer.json):
             var sub = a.Pos.Count > 0 ? a.Pos[0].ToLowerInvariant() : "list";
             var idx = FreshIndex(p, a);
             var fams = Families.Build(idx.Entries);
+            KeptContext kept = null; bool keptDone = false;
+            Func<KeptContext> ctx = () => { if (!keptDone) { keptDone = true; try { kept = KeptContext.For(idx.Entries); } catch (Exception ex) { Log.Warn("Kept versions: " + ex.Message); } } return kept; };
             Func<FamilyInfo> fam = () =>
             {
                 if (a.Pos.Count < 2) throw new ArgumentException("Which family? (bpo family list)");
@@ -229,9 +231,10 @@ Recipes (recipe.json next to a project's blueprint-organizer.json):
                         var list = fams.Where(f => a.Get("--name") == null || f.Name.IndexOf(a.Get("--name"), StringComparison.OrdinalIgnoreCase) >= 0)
                                        .Where(f => !a.Has("--multi") || f.Members.Count > 1).ToList();
                         Console.WriteLine(string.Format("{0,-40} {1,8} {2,10}  {3,-16}  {4}", "Family", "Versions", "Size", "Newest", "Canonical"));
+                        var lc = list.Count > 0 ? ctx() : null;   // v12d: "Newest" skips a newer "Part of" part
                         foreach (var f in list)
                             Console.WriteLine(string.Format("{0,-40} {1,8} {2,10}  {3,-16}  {4}", f.Name.Length > 40 ? f.Name.Substring(0, 39) + "…" : f.Name, f.Members.Count, BlueprintIndex.FormatBytes(f.Bytes),
-                                f.Newest.Changed.ToString("yyyy-MM-dd HH:mm"), f.Canonical != null ? "★ " + f.Canonical.Name : ""));
+                                f.NewestFull(lc).Changed.ToString("yyyy-MM-dd HH:mm"), f.Canonical != null ? "★ " + f.Canonical.Name : ""));
                         Console.WriteLine(list.Count + " families (" + list.Sum(f => f.Members.Count) + " blueprints)");
                         return 0;
                     }
@@ -256,7 +259,7 @@ Recipes (recipe.json next to a project's blueprint-organizer.json):
                     {
                         var f = fam();
                         DeletePlan plan;
-                        if (sub == "keep-newest") plan = Families.KeepNewest(f, idx.Entries);
+                        if (sub == "keep-newest") plan = Families.KeepNewest(f, idx.Entries, ctx());
                         else if (sub == "keep")
                         {
                             var keep = CommaList(a.Get("--keep"));
@@ -271,7 +274,7 @@ Recipes (recipe.json next to a project's blueprint-organizer.json):
                             if (a.Get("--before") != null) { if (!DateTime.TryParse(a.Get("--before"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out cut)) { Console.Error.WriteLine("--before: use a date like 2026-11-01"); return 1; } }
                             else if (a.Get("--older-than") != null) { if (!ParseSince(a.Get("--older-than"), out cut)) { Console.Error.WriteLine("--older-than: use 30d, 12h or 2w"); return 1; } }
                             else { Console.Error.WriteLine("Usage: bpo family delete-older <family> --before DATE | --older-than 30d"); return 1; }
-                            plan = Families.OlderThan(f, idx.Entries, cut);
+                            plan = Families.OlderThan(f, idx.Entries, cut, ctx());
                         }
                         PrintPlan(plan);
                         if (plan.Delete.Count == 0) return 0;
