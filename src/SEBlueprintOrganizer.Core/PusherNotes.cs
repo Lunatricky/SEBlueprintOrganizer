@@ -70,7 +70,7 @@ namespace SEBlueprintOrganizer.Core
             string err;
             var sc = Sidecar.TryLoad(dir, out err);
             if (err != null) throw new InvalidDataException(err);
-            if (sc == null) sc = Sidecar.New(Path.GetFileName(dir), me != null ? me.Family : null, null, null);
+            if (sc == null) sc = Sidecar.New(Path.GetFileName(dir), me != null ? (me.AutoFamily ?? me.Family) : null, null, null);
             var fam = sc.Family;
             if (!sc.Canonical) { sc.Canonical = true; SaveSidecar(dir, sc, "Before setting canonical", true); changed.Add(Path.GetFileName(dir) + ": canonical"); }
             foreach (var e in index.Entries.Where(x => !string.Equals(x.Path, dir, StringComparison.OrdinalIgnoreCase) && string.Equals(x.Family, fam, StringComparison.OrdinalIgnoreCase)))
@@ -82,6 +82,84 @@ namespace SEBlueprintOrganizer.Core
             return changed;
         }
 
+        // ---------- v12e: manual families ----------
+
+        static Sidecar LoadOrNew(string dir, string name)
+        {
+            string err;
+            var sc = Sidecar.TryLoad(dir, out err);
+            if (err != null) throw new InvalidDataException(err);
+            if (sc == null) { sc = Sidecar.New(name, null, null, null); sc.Family = null; }   // no family of its own: the name still decides the automatic one
+            return sc;
+        }
+
+        /// <summary>
+        /// "Merge into family": every blueprint gets the family in its notes file (familyOverride; a snapshot of the folder is taken first). The automatic family
+        /// is kept, so <see cref="UnmergeFamily"/> undoes it. Blueprints already in that family by themselves are left alone. Returns what changed.
+        /// </summary>
+        public List<string> MergeIntoFamily(BlueprintIndex index, IEnumerable<string> dirs, string family)
+        {
+            family = (family ?? "").Trim();
+            if (family.Length == 0) throw new ArgumentException("Give the family a name.");
+            var changed = new List<string>();
+            foreach (var d0 in dirs.ToList())
+            {
+                var dir = ResolveBlueprintDir(d0);
+                var e = index == null ? null : index.Find(dir);
+                var sc = LoadOrNew(dir, Path.GetFileName(dir));
+                var auto = e != null ? (e.AutoFamily ?? e.Family) : null;
+                var target = auto != null && string.Equals(auto, family, StringComparison.OrdinalIgnoreCase) ? null : family;   // the automatic family itself: nothing to store
+                if (string.Equals(sc.FamilyOverride, target, StringComparison.OrdinalIgnoreCase)) continue;   // nothing to change
+                sc.FamilyOverride = target;
+                SaveSidecar(dir, sc, "Before merging into family " + family, true);
+                changed.Add(Path.GetFileName(dir) + (target == null ? ": back in its own family" : ": family " + family));
+            }
+            return changed;
+        }
+
+        /// <summary>"Remove from family": clears the manual family, so grid identity / the notes file / the name decide again.</summary>
+        public List<string> UnmergeFamily(BlueprintIndex index, IEnumerable<string> dirs)
+        {
+            var changed = new List<string>();
+            foreach (var d0 in dirs.ToList())
+            {
+                var dir = ResolveBlueprintDir(d0);
+                string err;
+                var sc = Sidecar.TryLoad(dir, out err);
+                if (err != null) throw new InvalidDataException(err);
+                if (sc == null || sc.FamilyOverride == null) continue;
+                sc.FamilyOverride = null;
+                SaveSidecar(dir, sc, "Before removing from family", true);
+                changed.Add(Path.GetFileName(dir) + ": automatic family again");
+            }
+            return changed;
+        }
+
+        /// <summary>
+        /// Dismisses a "Possible family" suggestion: for every pair of the given blueprints (the suggestion's representatives) the first one's notes file lists the
+        /// second's folder, so the pair is never suggested again. Returns how many notes files were written.
+        /// </summary>
+        public int DismissSuggestion(BlueprintIndex index, IList<BpEntry> reps)
+        {
+            int n = 0;
+            for (int i = 0; i < reps.Count - 1; i++)
+            {
+                var sc = LoadOrNew(reps[i].Path, reps[i].Name);
+                var list = sc.DismissedWith ?? new List<string>();
+                var before = list.Count;
+                for (int j = i + 1; j < reps.Count; j++)
+                {
+                    var rel = (reps[j].RelPath ?? LibraryScan.RelPath(BlueprintsDir, reps[j].Path)).Replace('\\', '/');
+                    if (!list.Any(x => string.Equals(x, rel, StringComparison.OrdinalIgnoreCase))) list.Add(rel);
+                }
+                if (list.Count == before) continue;
+                sc.DismissedWith = list;
+                SaveSidecar(reps[i].Path, sc, "Before dismissing a family suggestion", true);
+                n++;
+            }
+            return n;
+        }
+
         /// <summary>Adds (or removes) a tag on every blueprint of a family, creating notes files where needed.</summary>
         public int TagFamily(BlueprintIndex index, string family, string addTag, string removeTag)
         {
@@ -91,7 +169,7 @@ namespace SEBlueprintOrganizer.Core
                 string err;
                 var sc = Sidecar.TryLoad(e.Path, out err);
                 if (err != null) { Log.Warn(err); continue; }
-                if (sc == null) sc = Sidecar.New(e.Name, e.Family, null, null);
+                if (sc == null) sc = Sidecar.New(e.Name, e.AutoFamily ?? e.Family, null, null);
                 bool ch = false;
                 if (!string.IsNullOrWhiteSpace(addTag)) ch |= sc.AddTag(addTag);
                 if (!string.IsNullOrWhiteSpace(removeTag)) ch |= sc.RemoveTag(removeTag);

@@ -693,6 +693,25 @@ if (Test-Path $srcDir) {
   Check "v12 dialogs: no Yes/No, OK/Cancel or Yes/No/Cancel message boxes left (all use ChoiceDialog)" ($choiceMb.Count -eq 0) (($choiceMb | ForEach-Object { $_.Path + ':' + $_.LineNumber }) -join ', ')
 }
 
+# ---- v12e: manual families (merge / unmerge) and Possible family suggestions ----
+$fmNotes = "$local\Ships\Bushy v2test\bpo-notes.json"
+$r = Run @('family', 'merge', 'Ships/Bushy v2test', '--into', 'Zed Hand Family', '--dry-run')
+Check "v12e family merge --dry-run: preview only, nothing written" ($r.Code -eq 0 -and $r.Out -match 'PREVIEW' -and $r.Out -match 'Zed Hand Family' -and -not ((Test-Path $fmNotes) -and ((Get-Content $fmNotes -Raw) -match 'familyOverride'))) $r.Out
+$fb = @(SnapIds)
+$r = Run @('family', 'merge', 'Ships/Bushy v2test', '--into', 'Zed Hand Family')
+$fnew = @(NewSnaps $fb)
+Check "v12e family merge: the notes file holds the override and a snapshot was taken first" ($r.Code -eq 0 -and $r.Out -match '1 blueprint changed' -and (Get-Content $fmNotes -Raw) -match '"familyOverride":\s*"Zed Hand Family"' -and $fnew.Count -ge 1 -and (SnapTriggers $fnew) -match 'Before merging into family') ($r.Out + (SnapTriggers $fnew))
+$r = Run @('families')
+Check "v12e family merge: the family list shows the family" ($r.Code -eq 0 -and $r.Out -match 'Zed Hand Family') $r.Out
+$r = Run @('family', 'merge', 'Ships/Bushy v2test', '--into', 'Zed Hand Family')
+Check "v12e family merge again: nothing to change" ($r.Code -eq 0 -and $r.Out -match 'Nothing to change') $r.Out
+$r = Run @('family', 'suggest', '--name', 'zzzz-no-such')
+Check "v12e family suggest: read only, runs, never merges anything" ($r.Code -eq 0 -and $r.Out -match 'possible famil') $r.Out
+$r = Run @('family', 'unmerge', 'Ships/Bushy v2test')
+Check "v12e family unmerge: the override is gone again" ($r.Code -eq 0 -and $r.Out -match '1 blueprint changed' -and -not ((Get-Content $fmNotes -Raw) -match 'familyOverride')) $r.Out
+$r = Run @('family', 'unmerge', 'Ships/Bushy v2test')
+Check "v12e family unmerge again: nothing to change" ($r.Code -eq 0 -and $r.Out -match 'Nothing to change') $r.Out
+
 # ---------------- real blueprints untouched ----------------
 $same = $true; foreach ($k in $before.Keys) { if (-not (Test-Path $k) -or (Hash $k) -ne $before[$k]) { $same = $false; Write-Host "changed: $k" } }
 Check "real source blueprints unchanged" $same

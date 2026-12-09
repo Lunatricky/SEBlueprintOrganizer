@@ -89,6 +89,14 @@ namespace SEBlueprintOrganizer.Core
         /// <summary>v7: workshop scripts confirmed for PBs of this blueprint (one link per PB).</summary>
         [DataMember(Name = "workshopLinks", Order = 10, EmitDefaultValue = false)] public List<WorkshopLink> WorkshopLinks;
 
+        /// <summary>
+        /// v12e: a manual family: "Merge into family…" stores the chosen family here. The blueprint's own family (notes file family or the name) is not
+        /// changed, so "Remove from family" simply clears this. Null / absent = the automatic family. Older versions of the app ignore the field.
+        /// </summary>
+        [DataMember(Name = "familyOverride", Order = 11, EmitDefaultValue = false)] public string FamilyOverride;
+        /// <summary>v12e: folders (relative to local, '/') of blueprints whose "Possible family" suggestion with this one was dismissed.</summary>
+        [DataMember(Name = "dismissedFamilySuggestions", Order = 12, EmitDefaultValue = false)] public List<string> DismissedWith;
+
         public Sidecar() { Fix(); }
 
         [OnDeserialized] void OnDeserialized(StreamingContext c) { Fix(); }
@@ -103,6 +111,12 @@ namespace SEBlueprintOrganizer.Core
                 var d = new Dictionary<string, LastPush>(StringComparer.OrdinalIgnoreCase);
                 foreach (var kv in LastPushed) if (!string.IsNullOrWhiteSpace(kv.Key) && kv.Value != null) d[kv.Key.Trim().ToUpperInvariant()] = kv.Value;
                 LastPushed = d;
+            }
+            if (string.IsNullOrWhiteSpace(FamilyOverride)) FamilyOverride = null; else FamilyOverride = FamilyOverride.Trim();
+            if (DismissedWith != null)
+            {
+                DismissedWith = DismissedWith.Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim().Replace('\\', '/')).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                if (DismissedWith.Count == 0) DismissedWith = null;
             }
             Scripts = Scripts.Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim().ToUpperInvariant()).Distinct().ToList();
             Tags = Tags.Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();

@@ -93,6 +93,9 @@ namespace SEBlueprintOrganizer.Core
             return _families = d;
         }
 
+        /// <summary>Every resolved family.</summary>
+        public List<KeptFamily> AllFamilies() { return Families_().Values.ToList(); }
+
         /// <summary>A resolved family by name; null when there is none.</summary>
         public KeptFamily Family(string name)
         {

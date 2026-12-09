@@ -17,10 +17,13 @@ namespace SEBlueprintOrganizer.Core
         /// <summary>The blueprint of that family it matches directly (null when not ByGrid).</summary>
         public BpEntry MatchedWith;
         public bool Exact;
+        /// <summary>v12e: put in this family by hand ("Merge into family…"); grid identity never moves it.</summary>
+        public bool Manual;
         public string Note
         {
             get
             {
+                if (Manual) return "Put in family \"" + Family + "\" by hand (Merge into family); remove it with Remove from family";
                 return ByGrid ? "Grouped by grid identity (" + (Exact ? "exact copy" : "near match") + " of \"" + (MatchedWith == null ? "?" : MatchedWith.Name) + "\"); its own family by name is \"" + Own + "\"" : null;
             }
         }
@@ -44,7 +47,7 @@ namespace SEBlueprintOrganizer.Core
         {
             var map = new Dictionary<string, FamilyPlacement>(StringComparer.OrdinalIgnoreCase);
             foreach (var e in entries)
-                if (e != null && e.Path != null && !map.ContainsKey(e.Path)) map[e.Path] = new FamilyPlacement { E = e, Family = OwnFamily(e), Own = OwnFamily(e) };
+                if (e != null && e.Path != null && !map.ContainsKey(e.Path)) map[e.Path] = new FamilyPlacement { E = e, Family = OwnFamily(e), Own = OwnFamily(e), Manual = e.FamilyOverride != null };
             if (groups == null) return map;
             // 1. near matches join the family of their group's baseline; 2. exact copies follow the family of their baseline (after 1)
             foreach (var step in new[] { false, true })
@@ -56,7 +59,7 @@ namespace SEBlueprintOrganizer.Core
                     foreach (var m in g.Members)
                     {
                         FamilyPlacement mp;
-                        if (m == b || !map.TryGetValue(m.E.Path, out mp) || mp.ByGrid) continue;
+                        if (m == b || !map.TryGetValue(m.E.Path, out mp) || mp.ByGrid || mp.Manual) continue;
                         if (string.Equals(mp.Own, bp.Family, StringComparison.OrdinalIgnoreCase)) continue;
                         if (IsBaseline(groups, m.E)) continue;       // a baseline never moves
                         mp.Family = bp.Family; mp.ByGrid = true; mp.MatchedWith = b.E; mp.Exact = g.Exact;

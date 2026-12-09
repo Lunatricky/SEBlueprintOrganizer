@@ -86,6 +86,8 @@ namespace SEBlueprintOrganizer.Core.Tests
                 new KeyValuePair<string, Action>("RetentionRule", RetentionRuleTests),
                 new KeyValuePair<string, Action>("KeptVersions", KeptVersionsTests),
                 new KeyValuePair<string, Action>("KeptSnapshots", KeptSnapshotTests),
+                new KeyValuePair<string, Action>("ManualFamilies", ManualFamilyTests),
+                new KeyValuePair<string, Action>("FamilySuggest", FamilySuggestTests),
             };
             foreach (var t in tests)
             {

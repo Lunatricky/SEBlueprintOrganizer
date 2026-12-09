@@ -24,6 +24,9 @@ Families (versions of the same blueprint; from the notes file, else names: Ship_
   bpo family show <family>
   bpo family canonical <blueprint>      mark it canonical (clears the others in its family)
   bpo family tag <family> --add-tag T | --remove-tag T
+  bpo family merge <blueprint> [<blueprint>...] --into <family> [--dry-run]   put them in one family by hand (saved in the notes files; a snapshot first)
+  bpo family unmerge <blueprint> [<blueprint>...] [--dry-run]                 back to the automatic family
+  bpo family suggest [--name TEXT] [--dismiss N]   Possible family suggestions (read only; --dismiss N stops suggesting group N)
   bpo family keep-newest <family> [--yes]
   bpo family keep <family> --keep NAME[,NAME] [--yes]
   bpo family delete-older <family> --before 2026-11-01 | --older-than 30d [--yes]
@@ -40,7 +43,7 @@ Recipes (recipe.json next to a project's blueprint-organizer.json):
                                    Never creates blocks. One snapshot first; checked again afterwards.
 ";
 
-        static readonly string[] MoreValueFlags = { "--notes", "--family", "--version", "--canonical", "--add-tag", "--remove-tag", "--scripts", "--tested", "--before", "--older-than", "--tag", "--keep" };
+        static readonly string[] MoreValueFlags = { "--notes", "--family", "--version", "--canonical", "--add-tag", "--remove-tag", "--scripts", "--tested", "--before", "--older-than", "--tag", "--keep", "--into", "--dismiss" };
         static readonly string[] RepeatFlags = { "--pick", "--tag", "--tested", "--keep" };
 
         static int MoreCommand(string cmd, Pusher p, Args a, out bool handled)
@@ -239,6 +242,50 @@ Recipes (recipe.json next to a project's blueprint-organizer.json):
                         return 0;
                     }
                 case "show": PrintFamily(fam(), idx.Entries); return 0;
+                case "merge": case "unmerge":
+                    {
+                        var into = a.Get("--into");
+                        var names = a.Pos.Skip(1).ToList();
+                        if (names.Count == 0 || (sub == "merge" && string.IsNullOrWhiteSpace(into))) { Console.Error.WriteLine(sub == "merge" ? "Usage: bpo family merge <blueprint> [<blueprint>...] --into <family> [--dry-run]" : "Usage: bpo family unmerge <blueprint> [<blueprint>...] [--dry-run]"); return 1; }
+                        var dirs = names.Select(n => FindBp(p, idx, n)).ToList();
+                        foreach (var d in dirs)
+                        {
+                            var e = idx.Find(d);
+                            Console.WriteLine("  " + (e == null ? d : e.RelPath) + "   now in family \"" + (e == null ? "?" : e.Family) + "\"" + (e != null && e.FamilyOverride != null ? " (by hand)" : "") + (sub == "merge" ? "  ->  \"" + into.Trim() + "\"" : "  ->  automatic family" + (e != null && e.AutoFamily != null ? " \"" + e.AutoFamily + "\"" : "")));
+                        }
+                        if (a.Has("--dry-run")) { Console.WriteLine("PREVIEW: nothing written."); return 0; }
+                        WireHistory(p.History, idx);
+                        var changed = sub == "merge" ? p.MergeIntoFamily(idx, dirs, into) : p.UnmergeFamily(idx, dirs);
+                        idx.UpdateSidecars();
+                        foreach (var c in changed) Console.WriteLine("  " + c);
+                        Console.WriteLine(changed.Count == 0 ? "Nothing to change." : Plural.N(changed.Count, "blueprint") + " changed (each snapshotted first); undo with: bpo family " + (sub == "merge" ? "unmerge" : "merge") + " ...");
+                        return 0;
+                    }
+                case "suggest":
+                    {
+                        var ctxS = KeptContext.For(idx.Entries);
+                        var sugg = FamilySuggest.Find(ctxS).Where(s => a.Get("--name") == null || s.Families.Any(f => f.Name.IndexOf(a.Get("--name"), StringComparison.OrdinalIgnoreCase) >= 0)).ToList();
+                        if (a.Get("--dismiss") != null)
+                        {
+                            int n;
+                            if (!int.TryParse(a.Get("--dismiss"), out n) || n < 1 || n > sugg.Count) { Console.Error.WriteLine("--dismiss: give a group number from the list (1.." + sugg.Count + ")"); return 1; }
+                            WireHistory(p.History, idx);
+                            var w = p.DismissSuggestion(idx, sugg[n - 1].Reps);
+                            idx.UpdateSidecars();
+                            Console.WriteLine("Group " + n + " (" + sugg[n - 1].SuggestedName + ") dismissed; " + Plural.N(w, "notes file") + " written.");
+                            return 0;
+                        }
+                        int k = 0;
+                        foreach (var s in sugg)
+                        {
+                            k++;
+                            Console.WriteLine("#" + k + "  Possible family \"" + s.SuggestedName + "\"   " + Plural.N(s.Families.Count, "family", "families") + ", " + Plural.N(s.Members.Count, "blueprint") + ", every pair of families at least " + Math.Round(s.MinOverlap * 100) + " % alike in block types");
+                            foreach (var f in s.Families)
+                                Console.WriteLine("      " + string.Format("{0,-40} {1,2} version(s)  newest full: {2}  ({3} %)", f.Name.Length > 40 ? f.Name.Substring(0, 39) + "…" : f.Name, f.Members.Count, f.NewestFull.Name, Math.Round(FamilySuggest.Overlap(s.Reps[0], f.NewestFull) * 100)));
+                        }
+                        Console.WriteLine(sugg.Count + " possible families (" + sugg.Sum(s => s.Families.Count) + " families, " + sugg.Sum(s => s.Members.Count) + " blueprints). Nothing is merged unless you say so: bpo family merge <blueprint>... --into <family>");
+                        return 0;
+                    }
                 case "canonical":
                     {
                         if (a.Pos.Count < 2) { Console.Error.WriteLine("Usage: bpo family canonical <blueprint>"); return 1; }

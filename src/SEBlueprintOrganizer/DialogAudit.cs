@@ -214,6 +214,7 @@ namespace SEBlueprintOrganizer
             Try("Make test copy (CopyTestForm)", () => new CopyTestForm(new List<Project>(), null, "Sample", "TEST-"));
             Try("Notes file (SidecarForm)", () => new SidecarForm(p, index, bpDir, new List<Project>(), null));
             Try("Check / apply setup (SetupForm)", () => new SetupForm(p, bpDir, null));
+            Try("Merge into family (Library / Duplicates)", () => OrganizerForm.MergeDialog("Merge into family", "Put 2 selected blueprints into one family. It is saved in each blueprint's notes file, a snapshot is taken first, and Remove from family undoes it. Nothing is deleted.", new List<string> { "Sample family", "Other family" }, "Sample family"));
             Try("Delete older versions: date (Families dialog)", () => BlueprintChooser.OlderThanDialog("Sample family", DateTime.Today));
             Try("Missing notes files (MissingSidecarsForm)", () => new MissingSidecarsForm(p, index));
             Try("Find projects (ProjectFinderDialog)", () => new ProjectFinderDialog(s));

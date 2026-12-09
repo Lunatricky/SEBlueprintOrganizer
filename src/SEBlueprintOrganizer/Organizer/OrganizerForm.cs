@@ -404,7 +404,8 @@ namespace SEBlueprintOrganizer
             FamPlace = FamilyResolver.Resolve(Entries, Dups);   // v11: one family resolution for the library table and the Duplicates tab
             Parts = SubgridParts.BestLinks(SubgridParts.Find(Entries));   // v12: blueprints that are only a subgrid / part of a fuller one
             SubgridParts.MarkDocked(Parts.Values, FamPlace);   // v12b: a part in a different family is "Docked in X"
-            Kept = new KeptContext(Entries, FamPlace, Parts);   // v12d: kept versions (newest full blueprint + newest part) of the resolved families
+            Kept = new KeptContext(Entries, FamPlace, Parts);
+            _suggestions = null;   // v12e: recomputed (off the UI thread) when the Duplicates tab is shown   // v12d: kept versions (newest full blueprint + newest part) of the resolved families
             _dupStatus.Clear();
             foreach (var g in Dups)
                 foreach (var m in g.Members)
@@ -1186,6 +1187,10 @@ namespace SEBlueprintOrganizer
             one("Projections…", OpenProjections);
             one("Export preview JPG…", ExportWorkshopJpg);
             var sep1 = new ToolStripSeparator(); m.Items.Add(sep1);
+            var merge = Item("Merge into family…", () => MergeIntoFamilyUi(picked()));
+            m.Items.Add(merge);
+            var unmerge = Item("Remove from family", () => UnmergeUi(picked()));
+            m.Items.Add(unmerge);
             one("Move to folder…", MoveBlueprint);
             var snap = Item("Snapshot now", () => { var l = picked(); if (l.Count == 1) SnapshotNow(l[0]); else SnapshotMany(l); });
             m.Items.Add(snap);
@@ -1205,6 +1210,8 @@ namespace SEBlueprintOrganizer
                 update.Text = "Update scripts…" + suffix;
                 stat.Text = "Static test…" + suffix;
                 snap.Text = "Snapshot now" + suffix;
+                merge.Text = "Merge into family…" + suffix;
+                unmerge.Visible = l.Any(x => x.FamilyOverride != null);   // v12e: only when one of them was put in a family by hand
                 del.Text = "Delete (snapshot first)…" + suffix;
                 cmp.Visible = !many || l.Count == 2;
                 cmp.Text = l.Count == 2 ? "Compare the two selected…" : "Compare with…";

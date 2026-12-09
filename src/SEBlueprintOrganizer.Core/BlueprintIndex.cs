@@ -99,6 +99,12 @@ namespace SEBlueprintOrganizer.Core
         public string SidecarError;
         public string Family;
         public bool FamilyFromSidecar;
+        /// <summary>v12e: the family a manual "Merge into family" put it in (then <see cref="Family"/> is this); null = automatic.</summary>
+        public string FamilyOverride;
+        /// <summary>v12e: the family without the manual override (notes file family, else from the names).</summary>
+        public string AutoFamily;
+        /// <summary>v12e: folders (relative to local) whose "Possible family" suggestion with this blueprint was dismissed.</summary>
+        public List<string> DismissedWith;
         public bool Canonical;
         public string Version, Source, Notes;
         public List<string> Tags = new List<string>();
@@ -380,6 +386,7 @@ namespace SEBlueprintOrganizer.Core
             foreach (var e in list)
             {
                 e.HasSidecar = false; e.SidecarError = null; e.Family = null; e.FamilyFromSidecar = false; e.Canonical = false;
+                e.FamilyOverride = null; e.AutoFamily = null; e.DismissedWith = null;
                 e.Version = e.Source = e.Notes = null; e.Tags = new List<string>(); e.SidecarScripts = new List<string>(); e.Sidecar = null;
                 var p = Sidecar.PathIn(e.Path);
                 try
@@ -392,6 +399,8 @@ namespace SEBlueprintOrganizer.Core
                         var sc = Sidecar.Parse(json);
                         e.Sidecar = sc;
                         if (!string.IsNullOrWhiteSpace(sc.Family)) { e.Family = sc.Family.Trim(); e.FamilyFromSidecar = true; }
+                        if (!string.IsNullOrWhiteSpace(sc.FamilyOverride)) e.FamilyOverride = sc.FamilyOverride.Trim();
+                        if (sc.DismissedWith != null) e.DismissedWith = new List<string>(sc.DismissedWith);
                         e.Canonical = sc.Canonical; e.Version = sc.Version; e.Source = sc.Source; e.Notes = sc.Notes;
                         e.Tags = new List<string>(sc.Tags); e.SidecarScripts = new List<string>(sc.Scripts);
                     }
@@ -409,6 +418,12 @@ namespace SEBlueprintOrganizer.Core
                 // the stripped name is a blueprint with its own sidecar family: join that family
                 if (byName.TryGetValue(f, out root) && root.FamilyFromSidecar) f = root.Family;
                 e.Family = f;
+            }
+            // v12e: a manual family wins over the notes file family and the name (grid identity is applied by FamilyResolver, which leaves these alone)
+            foreach (var e in list)
+            {
+                e.AutoFamily = e.Family;
+                if (e.FamilyOverride != null) e.Family = e.FamilyOverride;
             }
         }
 

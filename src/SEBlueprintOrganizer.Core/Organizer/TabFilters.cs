@@ -27,10 +27,10 @@ namespace SEBlueprintOrganizer.Core
     /// <summary>Duplicates tab filters.</summary>
     public class DupFilters
     {
-        public const string Exact = "exact", Near = "near", Older = "older version", Part = "part of", Docked = "docked in";
+        public const string Exact = "exact", Near = "near", Older = "older version", Part = "part of", Docked = "docked in", Possible = "possible family";
         public const string ByGrid = "grid", ByBlocks = "blocks";
         public const string Local = "local", Workshop = "Workshop";
-        public FilterChoice Type = new FilterChoice("type", "Type", Exact, Near, Older, Part, Docked);
+        public FilterChoice Type = new FilterChoice("type", "Type", Exact, Near, Older, Part, Docked, Possible);
         public FilterChoice Matched = new FilterChoice("matched", "Matched by", ByGrid, ByBlocks);
         public FilterChoice Folder = new FilterChoice("folder", "Folder", Local, Workshop);
         public bool SelectedOnly;
