@@ -287,6 +287,7 @@ namespace SEBlueprintOrganizer
             run.Click += (o, ev) => Run();
             _when = Theme.Label("", Theme.Dim);
             bar.Controls.AddRange(new Control[] { Theme.Label("Script"), _code, Theme.Label("Recipe setup"), _setup, run, _when });
+            ComboFrame.Wrap(_setup);   // v12f: editable combo: border on all four sides, no flicker
             left.Controls.Add(bar, 0, 1);
             _checks = Dlg.Grid();
             OrganizerForm.AddCol(_checks, "mark", "", 30, DataGridViewContentAlignment.MiddleCenter);
@@ -449,6 +450,7 @@ namespace SEBlueprintOrganizer
             foreach (var f in folders) _folder.Items.Add(f);
             _folder.Text = LibraryScan.FolderOf(e.RelPath) == "" ? "(local)" : LibraryScan.FolderOf(e.RelPath);
             flow.Controls.Add(_folder);
+            ComboFrame.Wrap(_folder);   // v12f: editable combo: border on all four sides, no flicker
             var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, BackColor = Theme.Bg };
             var ok = Theme.Button("Move", true);
             ok.Click += (o, ev) => { if (Folder.Contains("..")) { MessageBox.Show(this, "Stay inside local."); return; } DialogResult = DialogResult.OK; };

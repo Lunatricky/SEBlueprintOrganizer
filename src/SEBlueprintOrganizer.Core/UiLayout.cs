@@ -12,6 +12,12 @@ namespace SEBlueprintOrganizer.Core
         /// <summary>Free space below a button row, above the grid (px).</summary>
         public const int ButtonGap = 12;
 
+        /// <summary>
+        /// v12f: free space between neighbouring controls in a head button row (horizontal), and between the lines of a head button row that
+        /// wraps (vertical). Every tab's head row gets it from HeadLayout.AlignRow; no row sets its own.
+        /// </summary>
+        public const int ControlGap = 8;
+
         /// <summary>Height of a head (title, notes, button row) whose lowest control ends at <paramref name="contentBottom"/>.</summary>
         public static int HeadHeight(int contentBottom) { return Math.Max(0, contentBottom) + ButtonGap; }
 

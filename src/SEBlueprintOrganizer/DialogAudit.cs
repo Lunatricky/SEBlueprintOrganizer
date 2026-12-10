@@ -48,6 +48,19 @@ namespace SEBlueprintOrganizer
                 }
                 SetChips(f, tab, false);
             }
+            // v12f: narrow window, so the head rows wrap: the lines must keep the vertical gap, and neighbours the horizontal gap
+            f.Size = new Size(1000, 900);
+            foreach (var tab in new[] { "dup", "hist", "proj" })
+            {
+                f.ShowTab(tab);
+                f.PerformLayout();
+                var bar = HeadBarOf(f, tab);
+                if (bar == null) continue;
+                bar.PerformLayout();
+                rows++;
+                var lines = HeadLayout.Lines(bar).Count;
+                bad += CheckRow(tab + " (narrow window, " + lines + (lines == 1 ? " line)" : " lines)"), bar);
+            }
             Console.WriteLine(rows + " head rows checked, " + bad + " break the head-row rule");
             return bad;
         }
@@ -89,17 +102,15 @@ namespace SEBlueprintOrganizer
 
         static int CheckRow(string name, FlowLayoutPanel bar)
         {
-            var buttons = new List<Control>(); var shorter = new List<Control>();
-            foreach (Control c in bar.Controls)
-            {
-                if (!OwnVisible(c)) continue;
-                if (c is Button) buttons.Add(c); else shorter.Add(c);
-            }
             var problems = new List<string>();
             var vals = new List<string>();
-            if (buttons.Count == 0) problems.Add("no buttons");
-            else
+            var lines = HeadLayout.Lines(bar);
+            if (lines.Count == 0 || !lines.Any(l => l.Any(c => c is Button))) problems.Add("no buttons");
+            for (int li = 0; li < lines.Count; li++)
             {
+                var line = lines[li];
+                var buttons = line.Where(c => c is Button).ToList();
+                if (buttons.Count == 0) continue;
                 var top = buttons[0].Top; var h = buttons[0].Height;
                 foreach (var b in buttons)
                 {
@@ -108,19 +119,70 @@ namespace SEBlueprintOrganizer
                     if (b.Height != h) problems.Add("button '" + b.Text + "' height " + b.Height + " differs from " + h);
                 }
                 var centre = top + h / 2.0;
-                foreach (var c in shorter)
+                foreach (var c in line)
                 {
-                    if (c.Height >= h) continue;
-                    if (c.Top < top - 1) continue;   // a wrapped second line of filter labels
+                    if (c is Button || c.Height >= h) continue;
                     var cc = c.Top + c.Height / 2.0;
                     var label = c is SearchBox ? "search box" : "'" + c.Text.Trim() + "'";
                     vals.Add(label + " top " + c.Top + " h " + c.Height + " centre off " + (cc - centre).ToString("+0.#;-0.#;0"));
                     if (Math.Abs(cc - centre) > 1) problems.Add(label + " is not centred (off by " + (cc - centre).ToString("0.#") + " px)");
                 }
+                // v12f: horizontal gap between neighbouring controls of the line
+                var byX = line.OrderBy(c => c.Left).ToList();
+                for (int i = 1; i < byX.Count; i++)
+                {
+                    var gap = byX[i].Left - byX[i - 1].Right;
+                    if (gap < UiLayout.ControlGap) problems.Add("'" + Label(byX[i - 1]) + "' and '" + Label(byX[i]) + "' are " + gap + " px apart (minimum " + UiLayout.ControlGap + ")");
+                }
+                // v12f: vertical gap between this line and the one above
+                if (li > 0)
+                {
+                    var above = lines[li - 1].Max(c => c.Bottom);
+                    var here = line.Min(c => c.Top);
+                    var vgap = here - above;
+                    vals.Add("line " + (li + 1) + " is " + vgap + " px under the line above");
+                    if (vgap < UiLayout.ControlGap) problems.Add("line " + (li + 1) + " is only " + vgap + " px under the line above (minimum " + UiLayout.ControlGap + ")");
+                }
             }
             Console.WriteLine((problems.Count == 0 ? "ok    " : "FAIL  ") + "head row " + name + ": " + string.Join(" | ", vals)
                 + (problems.Count == 0 ? "" : "\n        " + string.Join("; ", problems)));
             return problems.Count == 0 ? 0 : 1;
+        }
+
+        static string Label(Control c) { return c is SearchBox ? "search box" : (c.Text ?? "").Trim(); }
+
+        /// <summary>
+        /// v12f: every ComboBox that can be typed in (DropDown) sits inside a ComboFrame, which draws its border on all four sides outside the control
+        /// (the control's own top border line is covered by its edit control). Checks the control tree only; nothing is shown.
+        /// </summary>
+        static int ComboBorderCheck()
+        {
+            var bad = 0; var n = 0;
+            Action<string, Control> check = (name, root) =>
+            {
+                foreach (var cb in Combos(root))
+                {
+                    if (cb.DropDownStyle != ComboBoxStyle.DropDown) continue;
+                    n++;
+                    var ok = cb.Parent is ComboFrame;
+                    if (!ok) bad++;
+                    Console.WriteLine((ok ? "ok    " : "FAIL  ") + "combo border " + name + ": editable combo '" + (cb.AccessibleName ?? cb.Name ?? "") + "'" + (ok ? " is in a border frame" : " has no border frame (top border can be covered)"));
+                }
+            };
+            var md = OrganizerForm.MergeDialog("Merge into family", "x", new List<string> { "A" }, "A");
+            check("Merge into family", md); md.Dispose();
+            Console.WriteLine(n + " editable combos checked, " + bad + " without a border frame");
+            return bad;
+        }
+
+        static IEnumerable<ComboBox> Combos(Control root)
+        {
+            foreach (Control c in root.Controls)
+            {
+                var cb = c as ComboBox;
+                if (cb != null) yield return cb;
+                foreach (var x in Combos(c)) yield return x;
+            }
         }
 
         public static IEnumerable<Button> Buttons(Control root)
@@ -233,6 +295,10 @@ namespace SEBlueprintOrganizer
             try { headBad = HeadRowCheck(form()); }
             catch (Exception ex) { Console.WriteLine("FAIL  head rows could not be checked: " + ex.GetType().Name + ": " + ex.Message); headBad = 1; }
 
+            var comboBad = 0;
+            try { comboBad = ComboBorderCheck(); }
+            catch (Exception ex) { Console.WriteLine("FAIL  combo borders could not be checked: " + ex.GetType().Name + ": " + ex.Message); comboBad = 1; }
+
             try { if (f != null) { f.Dispose(); } } catch { }
 
             int bad = 0;
@@ -245,7 +311,7 @@ namespace SEBlueprintOrganizer
                     + (ok ? "" : "\n        " + r.Problem));
             }
             Console.WriteLine(rows.Count + " dialogs checked, " + bad + " break the Cancel rule");
-            return bad == 0 && headBad == 0 ? 0 : 1;
+            return bad == 0 && headBad == 0 && comboBad == 0 ? 0 : 1;
         }
     }
 }

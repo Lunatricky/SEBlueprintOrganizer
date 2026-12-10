@@ -94,20 +94,56 @@ namespace SEBlueprintOrganizer
                 foreach (var b in buttons) h = Math.Max(h, b.Height);
                 var changed = false;
                 foreach (var b in buttons)
-                {
                     if (b.Height < h) { b.MinimumSize = new Size(b.MinimumSize.Width, h); changed = true; }   // keeps AutoSize width (button texts change)
-                    if (b.Margin.Top != 0) { b.Margin = new Padding(b.Margin.Left, 0, b.Margin.Right, b.Margin.Bottom); changed = true; }
-                }
-                foreach (Control c in row.Controls)
+
+                // v12f: neighbouring controls keep ControlGap px between them (horizontal); a wrapped line keeps ControlGap px under the line above
+                var rtl = row.FlowDirection == FlowDirection.RightToLeft;
+                var lines = Lines(row);
+                for (int li = 0; li < lines.Count; li++)
                 {
-                    if (c is Button || !OwnVisible(c)) continue;
-                    if (c.Height >= h) continue;   // not shorter than the buttons: leave it
-                    var top = (h - c.Height) / 2;
-                    if (c.Margin.Top != top) { c.Margin = new Padding(c.Margin.Left, top, c.Margin.Right, c.Margin.Bottom); changed = true; }
+                    var line = lines[li];
+                    var lineH = 0;
+                    foreach (var c in line) lineH = Math.Max(lineH, c.Height);
+                    for (int i = 0; i < line.Count; i++)
+                    {
+                        var c = line[i];
+                        var m = c.Margin;
+                        // horizontal: the gap is the right margin of the left neighbour plus the left margin of the right one; put it all on the trailing side
+                        int lead, trail;
+                        if (rtl) { lead = i == 0 ? m.Right : UiLayout.ControlGap; trail = m.Left; }
+                        else { lead = i == 0 ? m.Left : UiLayout.ControlGap; trail = i == line.Count - 1 ? m.Right : 0; }
+                        var top = li == 0 ? 0 : UiLayout.ControlGap;
+                        if (c.Height < lineH) top += (lineH - c.Height) / 2;   // v12c: shorter controls are vertically centred on the buttons
+                        var nm = rtl ? new Padding(trail, top, lead, m.Bottom) : new Padding(lead, top, trail, m.Bottom);
+                        if (nm != m) { c.Margin = nm; changed = true; }
+                    }
                 }
                 if (changed) row.PerformLayout();
             }
             finally { _aligning.Remove(row); }
+        }
+
+        /// <summary>
+        /// The visible controls of a left-to-right / right-to-left flow row, split into its lines (a wrapped row has several), in flow order.
+        /// A control starts a new line when it is laid out below the line before it.
+        /// </summary>
+        public static List<List<Control>> Lines(FlowLayoutPanel row)
+        {
+            var lines = new List<List<Control>>();
+            List<Control> cur = null; var curBottom = 0;
+            foreach (Control c in row.Controls)
+            {
+                if (!OwnVisible(c)) continue;
+                // the top of the control without its margin tells which line it is on
+                var top = c.Top - c.Margin.Top;
+                if (cur == null || top >= curBottom - 1)
+                {
+                    cur = new List<Control>(); lines.Add(cur); curBottom = 0;
+                }
+                cur.Add(c);
+                curBottom = Math.Max(curBottom, c.Bottom + c.Margin.Bottom);
+            }
+            return lines;
         }
 
         /// <summary>The free space between a button row and the control below it, in px (negative = they overlap). Used by the checks.</summary>

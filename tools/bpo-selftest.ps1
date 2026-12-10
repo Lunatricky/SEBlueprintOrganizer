@@ -162,7 +162,7 @@ Check "retention: at most 2 per family" (($perFam | Measure-Object -Maximum).Max
 $cur = Hash $sbc
 [IO.File]::WriteAllText($sbc, 'broken')
 $bushySnap = (Run @('history')).Out -split "`n" | Where-Object { $_ -match '\[Ships/Bushy\]' } | Select-Object -First 1
-$bid = ([regex]::Match($bushySnap, '\s(\S+/\S+)\s')).Groups[1].Value
+$bid = ([regex]::Match($bushySnap, '(?:^|\s)([^\s/]+(?: [^\s/]+)*/[0-9]{8}-[0-9]{6}-[0-9]{3}_\S+)\s')).Groups[1].Value   # family names may contain spaces
 $r = Run @('restore', $bid)
 Check "restore puts a snapshot back" ($r.Code -eq 0 -and (Get-Content $sbc -Raw) -ne 'broken') $r.Out
 
@@ -685,7 +685,7 @@ Check "v12b dupes --parts: counts same family (Part of) and different family (Do
 # ---- v12: every dialog has a Cancel button; Esc / ✕ = Cancel; Cancel is not the default unless destructive ----
 $r = Run @('dialog-audit')
 Check "v12 dialogs: dialog-audit passes (every dialog has Cancel, Esc/✕ = Cancel)" ($r.Code -eq 0 -and $r.Out -match '0 break the Cancel rule') $r.Out
-Check "v12c head rows: buttons in a head row share Top and Height, the search box and filter labels are centred (Duplicates, History, Projections)" ($r.Code -eq 0 -and $r.Out -match '6 head rows checked, 0 break the head-row rule') $r.Out
+Check "v12c head rows: buttons in a head row share Top and Height, the search box and filter labels are centred (Duplicates, History, Projections)" ($r.Code -eq 0 -and $r.Out -match '9 head rows checked, 0 break the head-row rule') $r.Out
 Check "v12 dialogs: 'Clean up first?' has Cancel next to Clean up first and Continue anyway" ($r.Out -match 'Clean up first\? \(CleanupAdviceDialog\).*\r?\n\s+buttons:.*Cancel') $r.Out
 $srcDir = Join-Path $PSScriptRoot '..\src\SEBlueprintOrganizer'
 if (Test-Path $srcDir) {

@@ -32,6 +32,7 @@ namespace SEBlueprintOrganizer
             cb.AutoCompleteMode = AutoCompleteMode.SuggestAppend; cb.AutoCompleteSource = AutoCompleteSource.ListItems;
             cb.Text = suggested ?? "";
             d.Controls.Add(cb);
+            ComboFrame.Wrap(cb);   // v12f: border on all four sides, no flicker when the list drops down
             var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 48, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(10, 10, 4, 0), BackColor = Theme.Panel };
             var ok = Theme.Button("Merge", true); ok.DialogResult = DialogResult.OK; ok.AccessibleName = "Merge";
             var cancel = Theme.Button("Cancel"); cancel.DialogResult = DialogResult.Cancel; cancel.AccessibleName = "Cancel";
