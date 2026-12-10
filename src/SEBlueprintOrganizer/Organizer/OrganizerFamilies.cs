@@ -161,8 +161,8 @@ namespace SEBlueprintOrganizer
                 var collapsed = dq.Length == 0 && _dupCollapsed.Contains(g.CollapseKey);
                 var hr = new DataGridViewRow();
                 hr.CreateCells(_dupGrid, System.Windows.Forms.CheckState.Unchecked,
-                    (collapsed ? "▸ " : "▾ ") + "Possible family: " + s.SuggestedName + "   " + Plural.N(s.Families.Count, "family", "families") + ", " + Plural.N(s.Members.Count, "blueprint") + (collapsed ? "  · collapsed" : ""),
-                    "", s.Members.Sum(x => x.Blocks).ToString("N0"), "", "", "possible family",
+                    (collapsed ? "▸ " : "▾ ") + "Possible family: " + s.SuggestedName + (collapsed ? "  · collapsed" : ""),
+                    Plural.N(s.Families.Count, "family", "families") + ", " + Plural.N(s.Members.Count, "blueprint"), s.Members.Sum(x => x.Blocks).ToString("N0"), "", "", "possible family",
                     "same build under different names; every pair of families has at least " + Math.Round(s.MinOverlap * 100) + " % block overlap  ·  right-click: Merge / Dismiss");
                 hr.Tag = g;
                 rows.Add(hr);

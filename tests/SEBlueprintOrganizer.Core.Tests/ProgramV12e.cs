@@ -47,6 +47,10 @@ namespace SEBlueprintOrganizer.Core.Tests
             // retention follows the manual family: both snapshots land in .history\Nighthawk and the cap is kept
             h.FamilyOf = d => { var e = idx.Find(d); return e == null ? null : ctx.FamilyOf(e); };
             h.KeptLookup = n => ctx.Family(n);
+            File.SetLastWriteTimeUtc(Path.Combine(E("Nighthawk").Path, "bp.sbc"), new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));   // Nighthawk is the older one
+            File.SetLastWriteTimeUtc(Path.Combine(dmd, "bp.sbc"), new DateTime(2026, 3, 1, 0, 0, 0, DateTimeKind.Utc));          // DMD the newest
+            idx.Refresh(); BlueprintIndex.ReadSidecars(idx.Entries);
+            ctx = KeptContext.For(idx.Entries);
             h.Snapshot(dmd, "s-b", null); System.Threading.Thread.Sleep(25);   // the newest one first, then the edited older one: both stay
             h.Snapshot(E("Nighthawk").Path, "s-a", null);
             Check("retention: snapshots of both go to the merged family's folder", h.List("Nighthawk").Any(s => s.Trigger == "s-a") && h.List("Nighthawk").Any(s => s.Trigger == "s-b"), string.Join(",", h.List().Select(s => s.Family + ":" + s.Trigger)));
