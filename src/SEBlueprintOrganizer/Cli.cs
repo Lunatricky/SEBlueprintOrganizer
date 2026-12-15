@@ -109,6 +109,7 @@ Exit codes: 0 ok, 1 error, 2 needs --pick/--all/--force (or --force to replace a
             try { a = Parse(argv.Skip(1)); }
             catch (Exception ex) { Console.Error.WriteLine(ex.Message); return 1; }
             var p = new Pusher(s);
+            if (!new[] { "help", "-h", "--help", "/?", "config", "migrate" }.Contains(argv[0].ToLowerInvariant())) PurgeBinOnStart(p);   // v13: expired recycle bin entries go when the app starts
             try
             {
                 switch (argv[0].ToLowerInvariant())

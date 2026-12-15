@@ -24,16 +24,26 @@ Families (versions of the same blueprint; from the notes file, else names: Ship_
   bpo family show <family>
   bpo family canonical <blueprint>      mark it canonical (clears the others in its family)
   bpo family tag <family> --add-tag T | --remove-tag T
-  bpo family merge <blueprint> [<blueprint>...] --into <family> [--dry-run]   put them in one family by hand (saved in the notes files; a snapshot first)
-  bpo family unmerge <blueprint> [<blueprint>...] [--dry-run]                 back to the automatic family
-  bpo family suggest [--name TEXT] [--dismiss N]   Possible family suggestions (read only; --dismiss N stops suggesting group N)
+  bpo family merge <blueprint> [<blueprint>...] --into <group> [--dry-run]    mark them as copies of one group by hand (notes file familyOverride; a snapshot first)
+  bpo family unmerge <blueprint> [<blueprint>...] [--dry-run]                 back to the automatic copies group
+  bpo family suggest [--name TEXT] [--dismiss N]   Possible copies (read only): rows, Select all count, family candidates; --dismiss N stops suggesting group N
+v13 user-made FAMILIES (related but different builds; members are never offered as near / possible copies; exact and _1 / (2) copies still are):
+  bpo family add <blueprint> [<blueprint>...] --to <family> [--dry-run]     add to a family (notes file userFamily; a snapshot first)
+  bpo family remove <blueprint> [<blueprint>...] [--dry-run]                take out of its family
+  bpo family candidates <blueprint>     the families it could join, best first (best-matching member; then more builds, then newest)
+  bpo family migrate [--as-family B[,B]] [--as-copies B[,B]] [--bin] [--apply]
+                                   without --apply: a read-only dry run (copies groups, Select all counts, the manual merges with a
+                                   recommendation, Created date changes, the recycle bin). --apply writes only the named choices
+                                   (snapshot first); --bin moves old delete snapshots into the recycle bin (30 days from now).
   bpo family keep-newest <family> [--yes]
   bpo family keep <family> --keep NAME[,NAME] [--yes]
   bpo family delete-older <family> --before 2026-11-01 | --older-than 30d [--yes]
                                    without --yes only the plan is printed (exit 2). Each deleted folder is snapshotted to
                                    Blueprints\.history first (per-family retention, like every other write).
                                    Canonical blueprints and ones another notes file names as its source are never deleted.
-  bpo deleted list | restore <name>   the delete snapshots in .history
+  bpo deleted list | restore <name>   killed blueprints (recycle bin) and older delete snapshots in .history
+  bpo bin list | purge | restore <name|id>   v13 recycle bin (Blueprints\.history\.bin): kills are kept 30 days; expired ones are
+                                   purged when the app starts and by purge (logged)
 
 Recipes (recipe.json next to a project's blueprint-organizer.json):
   bpo check-setup <blueprint> [--code FS] [--setup DockShip]
@@ -43,8 +53,8 @@ Recipes (recipe.json next to a project's blueprint-organizer.json):
                                    Never creates blocks. One snapshot first; checked again afterwards.
 ";
 
-        static readonly string[] MoreValueFlags = { "--notes", "--family", "--version", "--canonical", "--add-tag", "--remove-tag", "--scripts", "--tested", "--before", "--older-than", "--tag", "--keep", "--into", "--dismiss" };
-        static readonly string[] RepeatFlags = { "--pick", "--tag", "--tested", "--keep" };
+        static readonly string[] MoreValueFlags = { "--notes", "--family", "--version", "--canonical", "--add-tag", "--remove-tag", "--scripts", "--tested", "--before", "--older-than", "--tag", "--keep", "--into", "--dismiss", "--to", "--as-family", "--as-copies" };
+        static readonly string[] RepeatFlags = { "--pick", "--tag", "--tested", "--keep", "--as-family", "--as-copies" };
 
         static int MoreCommand(string cmd, Pusher p, Args a, out bool handled)
         {
@@ -54,6 +64,7 @@ Recipes (recipe.json next to a project's blueprint-organizer.json):
                 case "notes": return NotesCmd(p, a);
                 case "family": case "families": return FamilyCmd(p, a);
                 case "deleted": return DeletedCmd(p, a);
+                case "bin": return BinCmd(p, a);
                 case "check-setup": case "check": return CheckSetupCmd(p, a, false);
                 case "apply-setup": case "apply": return CheckSetupCmd(p, a, true);
             }
@@ -276,14 +287,59 @@ Recipes (recipe.json next to a project's blueprint-organizer.json):
                             return 0;
                         }
                         int k = 0;
+                        var groups = PossibleCopies.Build(sugg, idx.Entries, ctxS);
                         foreach (var s in sugg)
                         {
                             k++;
-                            Console.WriteLine("#" + k + "  Possible family \"" + s.SuggestedName + "\"   " + Plural.N(s.Families.Count, "family", "families") + ", " + Plural.N(s.Members.Count, "blueprint") + ", every pair of families at least " + Math.Round(s.MinOverlap * 100) + " % alike in block types");
+                            Console.WriteLine("#" + k + "  Possible copies \"" + s.SuggestedName + "\"   " + Plural.N(s.Families.Count, "group") + ", " + Plural.N(s.Members.Count, "blueprint") + ", every pair of groups at least " + Math.Round(s.MinOverlap * 100) + " % alike in block types");
                             foreach (var f in s.Families)
                                 Console.WriteLine("      " + string.Format("{0,-40} {1,2} version(s)  newest full: {2}  ({3} %)", f.Name.Length > 40 ? f.Name.Substring(0, 39) + "…" : f.Name, f.Members.Count, f.NewestFull.Name, Math.Round(FamilySuggest.Overlap(s.Reps[0], f.NewestFull) * 100)));
+                            var g = groups.FirstOrDefault(x => ReferenceEquals(x.S, s));
+                            if (g == null) { Console.WriteLine("      (nothing left to decide: kept separate or all in one family)"); continue; }
+                            foreach (var r in g.Rows)
+                                Console.WriteLine("      " + (r.CanSelect ? "[ ] " : "    ") + r.E.RelPath + "   " + r.Why + "   add to: " + r.DefaultChoice);
                         }
-                        Console.WriteLine(sugg.Count + " possible families (" + sugg.Sum(s => s.Families.Count) + " families, " + sugg.Sum(s => s.Members.Count) + " blueprints). Nothing is merged unless you say so: bpo family merge <blueprint>... --into <family>");
+                        Console.WriteLine(sugg.Count + " possible copies groups (" + sugg.Sum(s => s.Families.Count) + " copies groups, " + sugg.Sum(s => s.Members.Count) + " blueprints); Select all would select " + PossibleCopies.AllSelectable(groups).Count + ". Nothing is killed or added unless you say so: bpo family add <blueprint>... --to <family>");
+                        return 0;
+                    }
+                case "add": case "remove":
+                    {
+                        var names = a.Pos.Skip(1).ToList();
+                        var to = a.Get("--to");
+                        if (names.Count == 0 || (sub == "add" && string.IsNullOrWhiteSpace(to))) { Console.Error.WriteLine(sub == "add" ? "Usage: bpo family add <blueprint> [<blueprint>...] --to <family> [--dry-run]" : "Usage: bpo family remove <blueprint> [<blueprint>...] [--dry-run]"); return 1; }
+                        var dirs = names.Select(n => FindBp(p, idx, n)).ToList();
+                        foreach (var d in dirs) { var e = idx.Find(d); Console.WriteLine("  " + (e == null ? d : e.RelPath) + "   family: " + (e == null || e.UserFamily == null ? "(none)" : "\"" + e.UserFamily + "\"") + (sub == "add" ? "  ->  \"" + to.Trim() + "\"" : "  ->  (none)")); }
+                        if (a.Has("--dry-run")) { Console.WriteLine("PREVIEW: nothing written."); return 0; }
+                        WireHistory(p.History, idx);
+                        var changed = sub == "add" ? p.AddToFamily(idx, dirs, to) : p.RemoveFromFamily(idx, dirs);
+                        idx.UpdateSidecars();
+                        foreach (var c in changed) Console.WriteLine("  " + c);
+                        Console.WriteLine(changed.Count == 0 ? "Nothing to change." : Plural.N(changed.Count, "blueprint") + " changed (each snapshotted first).");
+                        return 0;
+                    }
+                case "candidates":
+                    {
+                        if (a.Pos.Count < 2) { Console.Error.WriteLine("Usage: bpo family candidates <blueprint>"); return 1; }
+                        var e = idx.Find(FindBp(p, idx, a.Pos[1]));
+                        var cands = UserFamilies.Candidates(e, UserFamilies.Build(idx.Entries));
+                        Console.WriteLine(e.RelPath + (e.UserFamily != null ? "   (in family \"" + e.UserFamily + "\")" : ""));
+                        foreach (var c in cands) Console.WriteLine("  " + c.Label + "   " + Plural.N(c.Family.Members.Count, "build") + ", best match " + c.BestMember.Name);
+                        Console.WriteLine(cands.Count == 0 ? "No family matches (the dropdown offers New family… and Keep separate)." : Plural.N(cands.Count, "candidate family", "candidate families") + "; the first one is the dropdown default.");
+                        return 0;
+                    }
+                case "migrate":
+                    {
+                        Func<string, List<string>> names = f => (a.Get(f) ?? "").Split(new[] { ',', '|' }, StringSplitOptions.RemoveEmptyEntries).Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
+                        var plan = FamilyMigration.Plan(idx.Entries, p.History, DateTime.UtcNow);
+                        PrintMigration(plan);
+                        var asF = names("--as-family"); var asC = names("--as-copies");
+                        if (!a.Has("--apply")) { Console.WriteLine("DRY RUN: nothing written." + (asF.Count + asC.Count > 0 || a.Has("--bin") ? " Add --apply to write the choices given." : "")); return 0; }
+                        if (asF.Count + asC.Count == 0 && !a.Has("--bin")) { Console.WriteLine("Nothing chosen: give --as-family / --as-copies (and/or --bin). Nothing written."); return 0; }
+                        WireHistory(p.History, idx);
+                        var res = FamilyMigration.Apply(p, plan, asF, asC, a.Has("--bin"), DateTime.UtcNow);
+                        idx.UpdateSidecars();
+                        foreach (var r in res) Console.WriteLine("  " + r);
+                        Console.WriteLine("Migration applied: " + Plural.N(res.Count, "change") + ".");
                         return 0;
                     }
                 case "canonical":
@@ -364,7 +420,68 @@ Recipes (recipe.json next to a project's blueprint-organizer.json):
             }
         }
 
+        static DateTime SafeDeleted(DateTime? d) { return d.HasValue ? d.Value.ToLocalTime() : DateTime.MinValue; }
         static DateTime SafeDeleted(DeletedRecord r) { try { return r.Deleted.ToLocalTime(); } catch { return DateTime.MinValue; } }
+
+        /// <summary>v13: expired recycle bin entries are purged whenever the app starts (window or command line). Never throws.</summary>
+        internal static int PurgeBinOnStart(Pusher p) { try { return PurgeBinOnStart(p.History); } catch (Exception ex) { Log.Warn("Recycle bin purge: " + ex.Message); return 0; } }
+
+        internal static int PurgeBinOnStart(HistoryStore h)
+        {
+            try { return h == null ? 0 : h.PurgeBin(DateTime.UtcNow).Count; }
+            catch (Exception ex) { Log.Warn("Recycle bin purge: " + ex.Message); return 0; }
+        }
+
+        static int BinCmd(Pusher p, Args a)
+        {
+            var sub = a.Pos.Count > 0 ? a.Pos[0].ToLowerInvariant() : "list";
+            var h = p.History;
+            switch (sub)
+            {
+                case "list":
+                    {
+                        var list = h.ListBin();
+                        Console.WriteLine("Recycle bin: " + h.BinRoot);
+                        foreach (var s in list)
+                            Console.WriteLine(string.Format("{0,-44} killed {1:yyyy-MM-dd HH:mm}  expires {2:yyyy-MM-dd}  {3,9}  {4}{5}", s.RelPath ?? s.Blueprint, s.CreatedLocal, SafeDeleted(s.ExpiresUtc), BlueprintIndex.FormatBytes(s.PackedBytes), s.Id,
+                                Directory.Exists(LibraryScan.FullPath(p.BlueprintsDir, s.RelPath ?? s.Blueprint)) ? "  (folder exists again)" : ""));
+                        Console.WriteLine(Plural.N(list.Count, "killed blueprint") + " in the recycle bin, " + BlueprintIndex.FormatBytes(list.Sum(s => s.PackedBytes)) + "; each one is purged " + HistoryStore.BinDays + " days after the kill.");
+                        return 0;
+                    }
+                case "purge":
+                    {
+                        var n = h.PurgeBin(DateTime.UtcNow);
+                        Console.WriteLine(n.Count == 0 ? "Nothing expired." : Plural.N(n.Count, "expired entry", "expired entries") + " purged (see the log).");
+                        return 0;
+                    }
+                case "restore":
+                    {
+                        if (a.Pos.Count < 2) { Console.Error.WriteLine("Usage: bpo bin restore <name | id>"); return 1; }
+                        Console.WriteLine("Restored " + p.RestoreDeleted(a.Pos[1]));
+                        return 0;
+                    }
+                default: Console.Error.WriteLine("Usage: bpo bin list | purge | restore <name|id>"); return 1;
+            }
+        }
+
+        static void PrintMigration(MigrationPlan m)
+        {
+            Console.WriteLine("Family / copies migration (" + Plural.N(m.Blueprints, "blueprint") + ")");
+            Console.WriteLine("Copies (Duplicates tab): " + Plural.N(m.CopiesGroups, "group") + ", " + m.ExactRows + " exact, " + m.NearRows + " near, " + m.OlderRows + " older; Select all duplicates + older versions: " + m.DupSelectable + (m.InFamilyRows > 0 ? "; " + m.InFamilyRows + " near rows opted out by a family" : ""));
+            Console.WriteLine("Possible copies: " + Plural.N(m.PossibleGroups, "group") + ", " + Plural.N(m.PossibleRows, "row") + "; Select all would select " + m.PossibleSelectable + " (never a group's newest full blueprint, a canonical one, a part or a family member); " + m.PossibleWithCandidates + " rows have a family candidate"
+                + (m.SplitSizes.Count > 0 ? "; split by name: " + string.Join(", ", m.SplitSizes) + " related families" : ""));
+            Console.WriteLine("Manual merges (familyOverride): " + m.Merges.Count + "   (recommendations only; you choose with --as-family / --as-copies)");
+            foreach (var x in m.Merges)
+                Console.WriteLine("  " + x.E.RelPath + "   merged into \"" + x.Target + "\"   auto: " + (x.Auto ?? "?") + "   best match: " + (x.BestMember == null ? "-" : x.BestMember.Name + " " + Math.Round(x.BestOverlap * 100) + " %")
+                    + (x.SameBuild ? "   same build (exact/near)" : "") + "   -> " + x.Recommend.ToUpperInvariant() + ": " + x.Why);
+            Console.WriteLine("Created date (min of folder created, bp.sbc created, bp.sbc modified): " + Plural.N(m.CreatedChanged, "blueprint") + " get an older date");
+            foreach (var kv in m.CreatedExamples)
+            {
+                DateTime folder; try { folder = Directory.GetCreationTime(kv.Key.Path); } catch { folder = kv.Key.Created; }
+                Console.WriteLine("  " + kv.Key.RelPath + ": folder created " + folder.ToString("yyyy-MM-dd HH:mm") + " -> Created " + new DateTime(kv.Value, DateTimeKind.Utc).ToLocalTime().ToString("yyyy-MM-dd HH:mm"));
+            }
+            Console.WriteLine("Recycle bin now: " + Plural.N(m.BinNow.Count, "entry", "entries") + "; old delete snapshots that --bin would move in: " + m.LegacyDeletes.Count + " (" + BlueprintIndex.FormatBytes(m.LegacyBytes) + ", " + m.LegacyOlderThanBinDays + " killed more than " + HistoryStore.BinDays + " days ago; they would expire " + HistoryStore.BinDays + " days after the migration)");
+        }
 
         // ---------------- recipes ----------------
 

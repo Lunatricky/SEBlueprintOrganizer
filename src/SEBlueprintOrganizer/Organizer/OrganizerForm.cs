@@ -101,6 +101,7 @@ namespace SEBlueprintOrganizer
         void Start()
         {
             H = P.History;
+            var hBin = H; Task.Run(() => Cli.PurgeBinOnStart(hBin));   // v13: expired recycle bin entries go when the app starts (logged)
             // v12d: snapshots go to the RESOLVED family's folder (grid identity, like the library table); retention follows the resolved family
             H.FamilyOf = d => { var e = Idx == null ? null : Idx.Find(d); return e == null ? null : FamilyOf(e); };
             H.KeptLookup = name => { var k = Kept; return k == null ? null : k.Family(name); };
@@ -1187,15 +1188,19 @@ namespace SEBlueprintOrganizer
             one("Projections…", OpenProjections);
             one("Export preview JPG…", ExportWorkshopJpg);
             var sep1 = new ToolStripSeparator(); m.Items.Add(sep1);
-            var merge = Item("Merge into family…", () => MergeIntoFamilyUi(picked()));
+            var addFam = Item("Add to family…", () => AddToFamilyUi(picked(), false));   // v13: user-made family (related builds, never offered as copies)
+            m.Items.Add(addFam);
+            var remFam = Item("Remove from family", () => RemoveFromFamilyUi(picked()));
+            m.Items.Add(remFam);
+            var merge = Item("Mark as copies of…", () => MergeIntoFamilyUi(picked()));
             m.Items.Add(merge);
-            var unmerge = Item("Remove from family", () => UnmergeUi(picked()));
+            var unmerge = Item("Remove from copies group", () => UnmergeUi(picked()));
             m.Items.Add(unmerge);
             one("Move to folder…", MoveBlueprint);
             var snap = Item("Snapshot now", () => { var l = picked(); if (l.Count == 1) SnapshotNow(l[0]); else SnapshotMany(l); });
             m.Items.Add(snap);
             var b5Item = one("Delete stale bp.sbcB5…", DeleteStaleB5);
-            var del = Item("Delete (snapshot first)…", () => DeleteBlueprints(picked()));
+            var del = Item("Kill…", () => DeleteBlueprints(picked()));
             m.Items.Add(del);
             var sep2 = new ToolStripSeparator(); m.Items.Add(sep2);
             one("Open folder in Explorer", e => OpenFolder(e.Path));
@@ -1210,9 +1215,11 @@ namespace SEBlueprintOrganizer
                 update.Text = "Update scripts…" + suffix;
                 stat.Text = "Static test…" + suffix;
                 snap.Text = "Snapshot now" + suffix;
-                merge.Text = "Merge into family…" + suffix;
-                unmerge.Visible = l.Any(x => x.FamilyOverride != null);   // v12e: only when one of them was put in a family by hand
-                del.Text = "Delete (snapshot first)…" + suffix;
+                addFam.Text = "Add to family…" + suffix;
+                remFam.Visible = l.Any(x => x.UserFamily != null);
+                merge.Text = "Mark as copies of…" + suffix;
+                unmerge.Visible = l.Any(x => x.FamilyOverride != null);   // v12e: only when one of them was marked as copies by hand
+                del.Text = "Kill…" + suffix;
                 cmp.Visible = !many || l.Count == 2;
                 cmp.Text = l.Count == 2 ? "Compare the two selected…" : "Compare with…";
                 sep1.Visible = !many; sep2.Visible = !many;
@@ -1330,24 +1337,24 @@ namespace SEBlueprintOrganizer
             if (list.Count == 0) return;
             var names = string.Join("\n", list.Take(12).Select(e => "  " + e.RelPath)) + (list.Count > 12 ? "\n  … and " + (list.Count - 12) + " more" : "");
             if (Environment.GetEnvironmentVariable("BPO_NO_PROMPT") != "1" &&   // test only (the GUI-shot checks): no confirmation dialog
-                !ChoiceDialog.YesCancel(this, "Snapshot and delete " + Plural.N(list.Count, "blueprint") + "?\n\n" + names + "\n\nEach one is snapshotted to .history first (restore from the History tab). There are no other guards.",
-                AppTitle, true, "Snapshot and delete")) return;
+                !ChoiceDialog.YesCancel(this, "Kill " + Plural.N(list.Count, "blueprint") + "? They'll be deleted.\n\n" + names + "\n\nEach one is snapshotted into the recycle bin (Blueprints\\.history\\.bin) first: restorable from the History tab for " + HistoryStore.BinDays + " days, then purged. There are no other guards.",
+                AppTitle, true, "Kill")) return;
             var stop = BeginBatch();
-            Bg("Deleting " + Plural.N(list.Count, "blueprint"), () =>
+            Bg("Killing " + Plural.N(list.Count, "blueprint"), () =>
             {
                 return BatchRun.Run(list, e =>
                 {
                     LibraryOps.Delete(H, e.Path, e.Family);   // snapshot, then delete: one blueprint is all or nothing
                     return new KeyValuePair<BatchItemState, string>(BatchItemState.Done, "deleted");
-                }, stop, (i, n, e) => Progress("Deleting " + i + " of " + n + ": " + e.RelPath));
+                }, stop, (i, n, e) => Progress("Killing " + i + " of " + n + ": " + e.RelPath));
             }, r =>
             {
                 EndBatch();
-                var text = "Delete: " + r.Summary("deleted") + "; snapshots in " + H.Root;
+                var text = "Kill: " + r.Summary("deleted") + "; recycle bin " + H.BinRoot + " (restorable for " + HistoryStore.BinDays + " days)";
                 SetStatus(text);
                 if (_detailEntry != null && r.Items.Any(x => x.State == BatchItemState.Done && x.Item.Path == _detailEntry.Path)) CloseDetail();
                 RefreshIndex();
-                ShowBatchSummary("Snapshot and delete", text, r.Items.Where(x => x.State != BatchItemState.Done).Select(x => KindWord(x.State) + "  " + x.Item.RelPath + (string.IsNullOrEmpty(x.Message) ? "" : "  (" + x.Message + ")")));
+                ShowBatchSummary("Kill", text, r.Items.Where(x => x.State != BatchItemState.Done).Select(x => KindWord(x.State) + "  " + x.Item.RelPath + (string.IsNullOrEmpty(x.Message) ? "" : "  (" + x.Message + ")")));
             });
         }
 

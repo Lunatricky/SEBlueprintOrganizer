@@ -8,24 +8,27 @@ using SEBlueprintOrganizer.Core;
 
 namespace SEBlueprintOrganizer
 {
-    /// <summary>Header row of a "Possible family" suggestion in the Duplicates grid.</summary>
-    sealed class SuggestGroup { public FamilySuggestion S; public string CollapseKey { get { return "suggest:" + S.Key; } } }
-    /// <summary>One blueprint under a suggestion; Overlap is its block-type overlap with the suggestion's first family (0..1).</summary>
-    sealed class SuggestRow { public FamilySuggestion S; public BpEntry E; public string Family; public double Overlap; }
+    /// <summary>Header row of a "Possible copies" group in the Duplicates grid.</summary>
+    sealed class SuggestGroup { public FamilySuggestion S; public PossibleGroup G; public string CollapseKey { get { return "suggest:" + S.Key; } } }
+    /// <summary>One blueprint under a Possible copies group; Overlap is its block-type overlap with the group's first copies group (0..1).</summary>
+    sealed class SuggestRow { public FamilySuggestion S; public PossibleRow R; public BpEntry E; public string Family; public double Overlap; }
 
-    /// <summary>v12e: manual families (Merge into family / Remove from family) and the "Possible family" suggestions.</summary>
+    /// <summary>
+    /// v12e: manual copies groups (Mark as copies of / Remove from copies group, the old "Merge into family"). v13: user-made FAMILIES (Add to family… /
+    /// Remove from family) and the "Possible copies" groups (check boxes, select all, a family dropdown per row, Keep separate).
+    /// </summary>
     partial class OrganizerForm
     {
         // ---------- the picker dialog (built here so the dialog audit can check it) ----------
 
-        /// <summary>"Merge into family": pick an existing family or type a new name. Merge / Cancel (Esc / ✕ = Cancel). The chosen name is in Tag.</summary>
-        internal static Form MergeDialog(string title, string prompt, IList<string> families, string suggested)
+        /// <summary>Pick an existing name or type a new one. OK / Cancel (Esc / ✕ = Cancel). The chosen name is in Tag.</summary>
+        internal static Form MergeDialog(string title, string prompt, IList<string> families, string suggested, string okText = "Merge", string fieldLabel = "Family (pick one or type a new name):")
         {
             var d = new Form();
             Theme.Dialog(d);
             d.Text = title; d.ClientSize = new Size(520, 190);
             d.Controls.Add(new Label { Text = prompt, Left = 14, Top = 14, Width = 490, Height = 62, ForeColor = Theme.Txt });
-            d.Controls.Add(new Label { Text = "Family (pick one or type a new name):", Left = 14, Top = 82, Width = 400, ForeColor = Theme.Dim });
+            d.Controls.Add(new Label { Text = fieldLabel, Left = 14, Top = 82, Width = 400, ForeColor = Theme.Dim });
             var cb = new ComboBox { Left = 14, Top = 104, Width = 490, DropDownStyle = ComboBoxStyle.DropDown, BackColor = Theme.Panel, ForeColor = Theme.Txt, FlatStyle = FlatStyle.Flat, MaxDropDownItems = 14 };
             cb.AccessibleName = "Family";
             cb.Items.AddRange(families.Cast<object>().ToArray());
@@ -34,7 +37,7 @@ namespace SEBlueprintOrganizer
             d.Controls.Add(cb);
             ComboFrame.Wrap(cb);   // v12f: border on all four sides, no flicker when the list drops down
             var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 48, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(10, 10, 4, 0), BackColor = Theme.Panel };
-            var ok = Theme.Button("Merge", true); ok.DialogResult = DialogResult.OK; ok.AccessibleName = "Merge";
+            var ok = Theme.Button(okText, true); ok.DialogResult = DialogResult.OK; ok.AccessibleName = okText;
             var cancel = Theme.Button("Cancel"); cancel.DialogResult = DialogResult.Cancel; cancel.AccessibleName = "Cancel";
             bar.Controls.Add(cancel); bar.Controls.Add(ok); d.Controls.Add(bar);
             d.AcceptButton = ok; d.CancelButton = cancel;
@@ -49,46 +52,129 @@ namespace SEBlueprintOrganizer
             return Entries.Select(FamilyOf).Where(f => !string.IsNullOrEmpty(f)).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToList();
         }
 
-        /// <summary>Library / Duplicates right-click: put the selected blueprints into one family (stored in their notes files; reversible).</summary>
+        /// <summary>v13: the user-made families.</summary>
+        List<string> UserFamilyNames() { return UserFamilies.Build(Entries).Select(f => f.Name).ToList(); }
+
+        /// <summary>Library / Duplicates right-click "Mark as copies of…": put the selected blueprints into one copies group (notes file familyOverride; reversible).</summary>
         internal void MergeIntoFamilyUi(List<BpEntry> list, string suggested = null, IList<string> choices = null)
         {
             list = list.Where(e => e != null).GroupBy(e => e.Path, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList();
             if (list.Count == 0) return;
             var names = choices != null ? choices.Concat(AllFamilyNames()).Distinct(StringComparer.OrdinalIgnoreCase).ToList() : AllFamilyNames();
             var cur = list.Select(FamilyOf).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-            var prompt = "Put " + Plural.N(list.Count, "selected blueprint") + " into one family" + (cur.Count == 1 ? " (now in \"" + cur[0] + "\")" : "") + ". It is saved in each blueprint's notes file, a snapshot is taken first, and Remove from family undoes it. Nothing is deleted.";
-            using (var d = MergeDialog("Merge into family", prompt, names, suggested ?? (cur.Count == 1 ? cur[0] : names.FirstOrDefault(n => cur.Contains(n, StringComparer.OrdinalIgnoreCase)))))
+            var prompt = "Mark " + Plural.N(list.Count, "selected blueprint") + " as copies of one group" + (cur.Count == 1 ? " (now in \"" + cur[0] + "\")" : "") + ". Copies can be killed; a family keeps related builds instead (Add to family…). Saved in each notes file, a snapshot is taken first, and Remove from copies group undoes it.";
+            using (var d = MergeDialog("Mark as copies of", prompt, names, suggested ?? (cur.Count == 1 ? cur[0] : names.FirstOrDefault(n => cur.Contains(n, StringComparer.OrdinalIgnoreCase))), "Mark as copies", "Copies group (pick one or type a new name):"))
             {
                 if (d.ShowDialog(this) != DialogResult.OK) return;
                 var family = (string)d.Tag;
-                Bg("Merging " + Plural.N(list.Count, "blueprint") + " into " + family, () => P.MergeIntoFamily(Idx, list.Select(e => e.Path), family),
-                    changed => { Idx.UpdateSidecars(); Reload(); SetStatus(changed.Count == 0 ? "Nothing to change: already in family " + family : "Merged " + Plural.N(changed.Count, "blueprint") + " into family " + family); });
+                Bg("Marking " + Plural.N(list.Count, "blueprint") + " as copies of " + family, () => P.MergeIntoFamily(Idx, list.Select(e => e.Path), family),
+                    changed => { Idx.UpdateSidecars(); Reload(); SetStatus(changed.Count == 0 ? "Nothing to change: already copies of " + family : Plural.N(changed.Count, "blueprint") + " marked as copies of " + family); });
             }
         }
 
         internal void UnmergeUi(List<BpEntry> list)
         {
             list = list.Where(e => e != null && e.FamilyOverride != null).ToList();
-            if (list.Count == 0) { SetStatus("None of the selected blueprints was put in a family by hand."); return; }
-            Bg("Removing " + Plural.N(list.Count, "blueprint") + " from its family", () => P.UnmergeFamily(Idx, list.Select(e => e.Path)),
-                changed => { Idx.UpdateSidecars(); Reload(); SetStatus(Plural.N(changed.Count, "blueprint") + " back in the automatic family"); });
+            if (list.Count == 0) { SetStatus("None of the selected blueprints was marked as copies by hand."); return; }
+            Bg("Removing " + Plural.N(list.Count, "blueprint") + " from its copies group", () => P.UnmergeFamily(Idx, list.Select(e => e.Path)),
+                changed => { Idx.UpdateSidecars(); Reload(); SetStatus(Plural.N(changed.Count, "blueprint") + " back in the automatic copies group"); });
         }
 
-        // ---------- "Possible family" suggestions (Duplicates tab) ----------
+        // ---------- v13: user-made families ----------
+
+        /// <summary>
+        /// "Add to family…": every blueprint goes to the family its row's dropdown names (Possible copies rows); the rest (dropdown on "New family…", or a row
+        /// without a dropdown) to the family picked once in the dialog. Each notes file is snapshotted first. Afterwards everything is scored again.
+        /// </summary>
+        internal void AddToFamilyUi(List<BpEntry> list, bool useRowChoices)
+        {
+            list = list.Where(e => e != null).GroupBy(e => e.Path, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList();
+            if (list.Count == 0) { SetStatus("Select the blueprints to add to a family first."); return; }
+            var direct = new Dictionary<string, List<BpEntry>>(StringComparer.OrdinalIgnoreCase);
+            var ask = new List<BpEntry>();
+            string suggested = null;
+            foreach (var e in list)
+            {
+                var row = useRowChoices ? PossibleRowOf(e.Path) : null;
+                var fam = row == null ? null : PossibleCopies.FamilyOfChoice(ChoiceOf(row));
+                if (fam != null) { List<BpEntry> l; if (!direct.TryGetValue(fam, out l)) direct[fam] = l = new List<BpEntry>(); l.Add(e); }
+                else { ask.Add(e); if (suggested == null && row != null) suggested = row.S.SuggestedName; }
+            }
+            if (ask.Count > 0)
+            {
+                var names = UserFamilyNames();
+                var prompt = "Add " + Plural.N(ask.Count, "blueprint") + " to one family: related but different builds you want to keep. Members are never offered as near or possible copies again (exact copies and _1 / (2) copies still are). Saved in each notes file, a snapshot is taken first; Remove from family undoes it.";
+                using (var d = MergeDialog("Add to family", prompt, names, suggested ?? names.FirstOrDefault() ?? (ask.Count > 0 ? FamilySuggest.Stem(ask[0].Name) : ""), "Add to family"))
+                {
+                    if (d.ShowDialog(this) != DialogResult.OK) return;
+                    var fam = (string)d.Tag;
+                    List<BpEntry> l; if (!direct.TryGetValue(fam, out l)) direct[fam] = l = new List<BpEntry>();
+                    l.AddRange(ask);
+                }
+            }
+            var plan = direct.Select(kv => new KeyValuePair<string, List<string>>(kv.Key, kv.Value.Select(x => x.Path).ToList())).ToList();
+            Bg("Adding " + Plural.N(list.Count, "blueprint") + " to " + Plural.N(plan.Count, "family", "families"), () =>
+            {
+                var changed = new List<string>();
+                foreach (var kv in plan) changed.AddRange(P.AddToFamily(Idx, kv.Value, kv.Key));
+                return changed;
+            }, changed =>
+            {
+                foreach (var e in list) { _dupTicked.Remove(e.Path); _rowChoice.Remove(e.Path); }
+                Idx.UpdateSidecars(); Reload();   // re-scores every remaining row (best member, chaining)
+                SetStatus(changed.Count == 0 ? "Nothing to change: already in that family" : "Added " + Plural.N(changed.Count, "blueprint") + " to " + string.Join(", ", plan.Select(kv => kv.Key)) + "; the remaining rows were scored again");
+            });
+        }
+
+        internal void RemoveFromFamilyUi(List<BpEntry> list)
+        {
+            list = list.Where(e => e != null && e.UserFamily != null).ToList();
+            if (list.Count == 0) { SetStatus("None of the selected blueprints is in a family."); return; }
+            Bg("Removing " + Plural.N(list.Count, "blueprint") + " from its family", () => P.RemoveFromFamily(Idx, list.Select(e => e.Path)),
+                changed => { Idx.UpdateSidecars(); Reload(); SetStatus(Plural.N(changed.Count, "blueprint") + " taken out of its family"); });
+        }
+
+        /// <summary>"Keep separate" on one Possible copies row: only that row leaves the group (saved in its notes file).</summary>
+        void KeepSeparateUi(PossibleRow r)
+        {
+            if (r == null) return;
+            if (!ChoiceDialog.YesCancel(this, "Keep \"" + r.E.Name + "\" separate from this Possible copies group?\n\nOnly this row leaves the group; the others stay. Saved in its notes file (a snapshot is taken first), so it stays after a restart.", "Keep separate", false, "Keep separate")) { RebuildDups(); return; }
+            var others = r.S.Members.Where(x => !string.Equals(x.Path, r.E.Path, StringComparison.OrdinalIgnoreCase)).ToList();
+            Bg("Keeping " + r.E.Name + " separate", () => P.KeepSeparate(Idx, r.E, others),
+                ch => { _dupTicked.Remove(r.E.Path); _rowChoice.Remove(r.E.Path); Idx.UpdateSidecars(); Reload(); SetStatus(r.E.Name + " is kept separate from that group"); });
+        }
+
+        // ---------- "Possible copies" (Duplicates tab) ----------
 
         List<FamilySuggestion> _suggestions;
+        List<PossibleGroup> _possible = new List<PossibleGroup>();
+        /// <summary>v13: the dropdown choice per row (path -> label); a row without an entry uses its default (the best family, else New family…).</summary>
+        readonly Dictionary<string, string> _rowChoice = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         bool _suggBusy;
 
-        /// <summary>Computes the suggestions off the UI thread (it reads the block types of the few blueprints with related names) and refreshes the tab.</summary>
+        string ChoiceOf(PossibleRow r)
+        {
+            string c;
+            if (_rowChoice.TryGetValue(r.E.Path, out c) && r.Choices.Contains(c)) return c;
+            return r.DefaultChoice;
+        }
+
+        PossibleRow PossibleRowOf(string path)
+        {
+            return _possible.SelectMany(g => g.Rows).FirstOrDefault(r => string.Equals(r.E.Path, path, StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>Computes the groups off the UI thread (it reads the block types of the few blueprints with related names) and refreshes the tab.</summary>
         void EnsureSuggestions()
         {
             if (_suggestions != null || _suggBusy || Kept == null) return;
             _suggBusy = true;
             var k = Kept;
+            var ents = Entries.ToList();
             Task.Run(() =>
             {
-                List<FamilySuggestion> r = null;
-                try { r = FamilySuggest.Find(k); } catch (Exception ex) { Log.Warn("Family suggestions: " + ex.Message); }
+                List<FamilySuggestion> r = null; List<PossibleGroup> pg = null;
+                try { r = FamilySuggest.Find(k); pg = PossibleCopies.Build(r, ents, k); } catch (Exception ex) { Log.Warn("Possible copies: " + ex.Message); }
                 try
                 {
                     BeginInvoke((Action)(() =>
@@ -97,6 +183,7 @@ namespace SEBlueprintOrganizer
                         if (IsDisposed) return;
                         if (!ReferenceEquals(k, Kept)) { EnsureSuggestions(); return; }
                         _suggestions = r ?? new List<FamilySuggestion>();
+                        _possible = pg ?? new List<PossibleGroup>();
                         if (_tab == "dup") RebuildDups();
                         UpdateDupButton();
                     }));
@@ -114,24 +201,17 @@ namespace SEBlueprintOrganizer
             var r = row.Tag as SuggestRow; return r == null ? null : r.S;
         }
 
-        void MergeSuggestion()
-        {
-            var s = CurrentSuggestion();
-            if (s == null) return;
-            MergeIntoFamilyUi(s.Members, s.SuggestedName, s.Families.Select(f => f.Name).ToList());
-        }
-
         void DismissSuggestion()
         {
             var s = CurrentSuggestion();
             if (s == null) return;
-            if (!ChoiceDialog.YesCancel(this, "Stop suggesting these " + s.Families.Count + " families as one family?\n\n" + string.Join("\n", s.Families.Select(f => "  " + f.Name)) + "\n\nThe choice is saved in the notes files, so it stays after a restart. Nothing else changes.", "Possible family", false, "Dismiss")) return;
+            if (!ChoiceDialog.YesCancel(this, "Stop suggesting these " + s.Families.Count + " copies groups as possible copies of each other?\n\n" + string.Join("\n", s.Families.Select(f => "  " + f.Name)) + "\n\nThe choice is saved in the notes files, so it stays after a restart. Nothing else changes. (Keep separate in a row's dropdown takes out only that row.)", "Possible copies", false, "Dismiss")) return;
             var reps = s.Reps.ToList();
-            Bg("Dismissing a family suggestion", () => P.DismissSuggestion(Idx, reps),
-                n => { Idx.UpdateSidecars(); Reload(); SetStatus("Suggestion dismissed"); });
+            Bg("Dismissing a Possible copies group", () => P.DismissSuggestion(Idx, reps),
+                n => { Idx.UpdateSidecars(); Reload(); SetStatus("Possible copies group dismissed"); });
         }
 
-        /// <summary>Entries behind the highlighted rows (duplicate rows and suggestion rows).</summary>
+        /// <summary>Entries behind the highlighted rows (duplicate rows and Possible copies rows).</summary>
         List<BpEntry> DupHighlightedEntries()
         {
             var res = new List<BpEntry>();
@@ -145,41 +225,49 @@ namespace SEBlueprintOrganizer
             return res;
         }
 
-        /// <summary>The suggestion rows of the Duplicates grid (search, filters and collapsing applied).</summary>
+        /// <summary>The Possible copies rows of the Duplicates grid (search, filters and collapsing applied).</summary>
         void AddSuggestionRows(List<DataGridViewRow> rows, string dq, ref int shown)
         {
-            if (_suggestions == null || _suggestions.Count == 0) return;
-            if (_dupFilters.Matched.Active || _dupFilters.SelectedOnly) return;
+            if (_possible == null || _possible.Count == 0) return;
+            if (_dupFilters.Matched.Active) return;
             if (_dupFilters.Type.Active && !_dupFilters.Type.Selected.Contains(DupFilters.Possible)) return;
-            foreach (var s in _suggestions)
+            var addCol = _dupGrid.Columns["addto"].Index;
+            foreach (var pg in _possible)
             {
-                var members = s.Members.Where(e => _dupFilters.Folder.Passes(DupFilters.FolderOf(e.RelPath))).ToList();
-                var hit = dq.Length == 0 || TabSearch.Matches(dq, s.SuggestedName, "possible family");
-                if (!hit) members = members.Where(e => TabSearch.Matches(dq, e.Name, e.RelPath, FamilyOf(e), "possible family")).ToList();
+                var s = pg.S;
+                var members = pg.Rows.Where(r => _dupFilters.Folder.Passes(DupFilters.FolderOf(r.E.RelPath))).ToList();
+                var hit = dq.Length == 0 || TabSearch.Matches(dq, s.SuggestedName, "possible copies");
+                if (!hit) members = members.Where(r => TabSearch.Matches(dq, r.E.Name, r.E.RelPath, FamilyOf(r.E), r.E.UserFamily ?? "", "possible copies", r.Why)).ToList();
+                if (_dupFilters.SelectedOnly) members = members.Where(r => _dupTicked.Contains(r.E.Path)).ToList();
                 if (members.Count == 0) continue;
                 shown++;
-                var g = new SuggestGroup { S = s };
+                var g = new SuggestGroup { S = s, G = pg };
                 var collapsed = dq.Length == 0 && _dupCollapsed.Contains(g.CollapseKey);
                 var hr = new DataGridViewRow();
-                hr.CreateCells(_dupGrid, System.Windows.Forms.CheckState.Unchecked,
-                    (collapsed ? "▸ " : "▾ ") + "Possible family: " + s.SuggestedName + (collapsed ? "  · collapsed" : ""),
-                    Plural.N(s.Families.Count, "family", "families") + ", " + Plural.N(s.Members.Count, "blueprint"), s.Members.Sum(x => x.Blocks).ToString("N0"), "", "", "possible family",
-                    "same build under different names; every pair of families has at least " + Math.Round(s.MinOverlap * 100) + " % block overlap  ·  right-click: Merge / Dismiss");
+                hr.CreateCells(_dupGrid, ToCheck(PossibleCopies.HeaderState(pg, _dupTicked)),
+                    (collapsed ? "▸ " : "▾ ") + "Possible copies: " + s.SuggestedName + (collapsed ? "  · collapsed" : ""),
+                    Plural.N(s.Families.Count, "copies group", "copies groups") + ", " + Plural.N(pg.Rows.Count, "blueprint"), pg.Rows.Sum(x => x.E.Blocks).ToString("N0"), "", "", "possible copies",
+                    "same build under different names; every pair has at least " + Math.Round(s.MinOverlap * 100) + " % block overlap  ·  box: select all but the newest full blueprint");
                 hr.Tag = g;
                 rows.Add(hr);
                 if (collapsed) continue;
-                var rep0 = s.Reps[0];
-                foreach (var e in members)
+                foreach (var r in members)
                 {
-                    var fam = FamilyOf(e);
-                    var ov = ReferenceEquals(e, rep0) ? 1.0 : FamilySuggest.Overlap(rep0, e);
+                    var e = r.E;
                     var row = new DataGridViewRow();
-                    row.CreateCells(_dupGrid, System.Windows.Forms.CheckState.Unchecked,
+                    row.CreateCells(_dupGrid, _dupTicked.Contains(e.Path) ? System.Windows.Forms.CheckState.Checked : System.Windows.Forms.CheckState.Unchecked,
                         "     " + (e.Canonical ? "★ " : "") + e.Name + (e.Error != null ? "  (unreadable)" : ""),
                         LibraryScan.FolderOf(e.RelPath) == "" ? "local" : LibraryScan.FolderOf(e.RelPath),
-                        e.Blocks.ToString("N0"), ReferenceEquals(e, rep0) ? "" : Math.Round(ov * 100) + " %", e.Changed.ToString("yyyy-MM-dd HH:mm"),
-                        "Possible family", "family \"" + fam + "\"" + (e.FamilyOverride != null ? " (by hand)" : "") + (ReferenceEquals(e, rep0) ? "  ·  the one the others are compared with" : ""));
-                    row.Tag = new SuggestRow { S = s, E = e, Family = fam, Overlap = ov };
+                        e.Blocks.ToString("N0"), r.Overlap >= 0.9995 && ReferenceEquals(e, s.Reps[0]) ? "" : Math.Round(r.Overlap * 100) + " %", e.Changed.ToString("yyyy-MM-dd HH:mm"),
+                        r.CanSelect ? "Possible copy" : r.IsNewest ? "Newest (kept)" : e.UserFamily != null ? "In family" : "Kept",
+                        r.Why + "  ·  copies group \"" + r.CopiesOf + "\"" + (e.FamilyOverride != null ? " (by hand)" : ""));
+                    var cc = new DataGridViewComboBoxCell { FlatStyle = FlatStyle.Flat, DisplayStyle = DataGridViewComboBoxDisplayStyle.DropDownButton };
+                    cc.Items.AddRange(r.Choices.Cast<object>().ToArray());
+                    cc.Value = ChoiceOf(r);
+                    cc.Style.BackColor = Theme.Panel; cc.Style.ForeColor = Theme.Txt;
+                    cc.ToolTipText = r.Candidates.Count == 0 ? "No family matches yet: New family… makes one with Add to family…; Keep separate takes only this row out of the group." : "Families ranked by block similarity to their best-matching member (then more builds, then newest). Add to family… uses this choice; Keep separate takes only this row out of the group.";
+                    row.Cells[addCol] = cc;
+                    row.Tag = new SuggestRow { S = s, R = r, E = e, Family = r.CopiesOf, Overlap = r.Overlap };
                     rows.Add(row);
                 }
             }

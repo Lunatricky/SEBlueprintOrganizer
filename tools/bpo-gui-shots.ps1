@@ -824,8 +824,8 @@ V11Check ('C2: Also select older versions adds every older version (' + $copyN +
 $protectedSel = $false; foreach ($fm in $fams) { foreach ($r in $fm.Rows) { if (($r.Kind.ToString() -eq 'Baseline' -or $r.E.Path -eq $fm.Newest.Path -or $r.E.Canonical) -and $tk.Contains($r.E.Path)) { $protectedSel = $true } } }
 V11Check 'C2: never the baseline, the family newest or a canonical version' (-not $protectedSel)
 $del = Call $f 'DupDeletable' @(,$tk)
-V11Check 'C2: Snapshot and delete would act on exactly the selected ones (snapshot first is the same path as before)' ($del.Count -eq $tk.Count)
-$delBtn = FindButtonStarts $dupPanel 'Snapshot and delete selected'
+V11Check 'C2: Kill would act on exactly the selected ones (snapshot first is the same path as before)' ($del.Count -eq $tk.Count)
+$delBtn = FindButtonStarts $dupPanel 'Kill selected'
 V11Check 'C2: the delete button counts them' ($delBtn.Text -like ('*(' + $tk.Count + ')*'))
 Shot $f '85-duplicates-also-select-older-versions'
 (FindButton $dupPanel 'Select none').PerformClick(); Pump 300
@@ -841,7 +841,7 @@ V11Check 'C1: the title says how many are highlighted' ((Get $f '_dupTitle').Tex
 $hi = Call $f 'DupHighlighted' @($true)
 V11Check 'C1: the highlighted rows stand for three blueprints' ($hi.Count -eq 3)
 $m = OpenMenu $dg
-V11Check 'C1: the right-click menu names the count' ((MenuHas $m 'Select the highlighted (3)') -and (MenuHas $m 'Snapshot and delete the highlighted (3)*'))
+V11Check 'C1: the right-click menu names the count' ((MenuHas $m 'Select the highlighted (3)') -and (MenuHas $m 'Kill the highlighted (3)*'))
 $sp = New-Object System.Windows.Forms.KeyEventArgs ([System.Windows.Forms.Keys]'Space'); $a3 = New-Object 'object[]' 1; $a3[0] = $sp.psobject.BaseObject
 $dg.GetType().GetMethod('OnKeyDown', $BF).Invoke($dg, $a3) | Out-Null; Pump 300
 V11Check 'C1: Space selects the three highlighted' ((FieldRaw $f '_dupTicked').Count -eq 3)
