@@ -279,7 +279,7 @@ namespace SEBlueprintOrganizer
             buttons.Controls.Add(_ok); buttons.Controls.Add(cancel);
             AcceptButton = _ok; CancelButton = cancel;
 
-            var lower = DialogLayout.Split("updatePbsMerge", s2, s3, _single ? 300 : 330, 90, 120);
+            var lower = DialogLayout.Split("updatePbsMerge", s2, s3, _single ? 380 : 360, 90, 120);   // about 4 PB rows by default
             var body = DialogLayout.Split("updateTop", s1, lower, _single ? 160 : 260, 70, 220);
             Controls.Add(body);
             Controls.Add(top);

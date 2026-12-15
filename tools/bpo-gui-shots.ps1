@@ -1352,17 +1352,18 @@ if ($nauOk) {
   V15Check ('Update dialog: dragging the splitter gives the PB list the room (PBs ' + $h2p + ' -> ' + $pbg.Height + ', merge ' + $h2m + ' -> ' + $mg.Height + ')') ($pbg.Height -ge $h2p + 100 -and $mg.Height -le $h2m - 100)
   Shot $ud '132-update-splitter-dragged'
   # capped wheel: one notch on the merge grid scrolls (visible full rows - 1), never more than the Windows setting
-  $vis = [int]$DL.GetMethod('VisibleFullRows').Invoke($null, [object[]]@($mg)); $lines = [System.Windows.Forms.SystemInformation]::MouseWheelScrollLines
+  $mgB = $mg.psobject.BaseObject; $pbB = $pbg.psobject.BaseObject
+  $vis = [int]$DL.GetMethod('VisibleFullRows').Invoke($null, [object[]]@($mgB)); $lines = [System.Windows.Forms.SystemInformation]::MouseWheelScrollLines
   $step = [int]$UR.GetMethod('WheelStep').Invoke($null, [object[]]@([int]$vis, [int]$lines))
   $first0 = [Math]::Max(0, $mg.FirstDisplayedScrollingRowIndex)
   $onWheel = [System.Windows.Forms.DataGridView].GetMethod('OnMouseWheel', [Reflection.BindingFlags]'NonPublic,Instance')
   $wa = New-Object System.Windows.Forms.HandledMouseEventArgs([System.Windows.Forms.MouseButtons]::None, 0, 20, 60, -120)
-  $onWheel.Invoke($mg, [object[]]@($wa)); Pump 300
+  $onWheel.Invoke($mgB, [object[]]@($wa.psobject.BaseObject)); Pump 300
   $want = [Math]::Min($first0 + $step, [Math]::Max(0, $mg.Rows.Count - $vis))
   V15Check ('Wheel: one notch on the merge grid moves ' + $step + ' row(s) with ' + $vis + ' fully visible (Windows ' + $lines + ' lines): first row ' + $first0 + ' -> ' + $mg.FirstDisplayedScrollingRowIndex + ', expected ' + $want + ')') ($wa.Handled -and $mg.FirstDisplayedScrollingRowIndex -eq $want -and $step -le [Math]::Max(1, $vis - 1))
   $spLow.SplitterDistance = 60; Pump 400
-  $vis2 = [int]$DL.GetMethod('VisibleFullRows').Invoke($null, [object[]]@($pbg)); $pf = [Math]::Max(0, $pbg.FirstDisplayedScrollingRowIndex)
-  $wb = New-Object System.Windows.Forms.HandledMouseEventArgs([System.Windows.Forms.MouseButtons]::None, 0, 20, 30, -120); $onWheel.Invoke($pbg, [object[]]@($wb)); Pump 300
+  $vis2 = [int]$DL.GetMethod('VisibleFullRows').Invoke($null, [object[]]@($pbB)); $pf = [Math]::Max(0, $pbg.FirstDisplayedScrollingRowIndex)
+  $wb = New-Object System.Windows.Forms.HandledMouseEventArgs([System.Windows.Forms.MouseButtons]::None, 0, 20, 30, -120); $onWheel.Invoke($pbB, [object[]]@($wb.psobject.BaseObject)); Pump 300
   V15Check ('Wheel: with ' + $vis2 + ' PB row(s) visible a notch moves at most ' + [Math]::Max(1, $vis2 - 1) + ' (first row ' + $pf + ' -> ' + $pbg.FirstDisplayedScrollingRowIndex + ')') ($pbg.FirstDisplayedScrollingRowIndex - $pf -le [Math]::Max(1, $vis2 - 1))
   Shot $ud '133-update-wheel-small-pb-list'
   $spLow.SplitterDistance = $h2p + 140; Pump 300
