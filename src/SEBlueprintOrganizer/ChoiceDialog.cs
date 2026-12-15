@@ -20,12 +20,12 @@ namespace SEBlueprintOrganizer
         ChoiceDialog(string title, string text, bool destructive, params KeyValuePair<string, DialogResult>[] actions)
         {
             Text = title;
-            Theme.Dialog(this);
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = false;
+            Theme.Dialog(this);   // v15: resizable (a Kill confirm can list many names); the text scrolls when it does not fit
+            ShowInTaskbar = false;
             StartPosition = FormStartPosition.CenterParent;
             var lbl = new Label { AutoSize = true, MaximumSize = new Size(560, 0), ForeColor = Theme.Txt, Font = new Font("Segoe UI", 9.5f), Text = text, Location = new Point(18, 16) };
-            Controls.Add(lbl);
+            var scroll = DialogLayout.TextArea(lbl);
+            Controls.Add(scroll);
             var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 48, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(10, 8, 10, 0), BackColor = Theme.Bg };
             CancelBtn = Theme.Button("Cancel");
             CancelBtn.AccessibleName = "Cancel";
@@ -48,8 +48,8 @@ namespace SEBlueprintOrganizer
             CancelButton = CancelBtn;
             AcceptButton = destructive || _buttons.Count == 0 ? CancelBtn : _buttons[0];
             var w = Math.Max(420, Math.Min(620, lbl.PreferredWidth + 40));
-            ClientSize = new Size(w, lbl.PreferredHeight + 16 + 48 + 14);
             lbl.MaximumSize = new Size(w - 36, 0);
+            ClientSize = new Size(w, DialogLayout.TextHeight(lbl.PreferredHeight + 16 + 8 + 48 + 14));
         }
 
         /// <summary>Shows the prompt. Returns the chosen action's result, or Cancel (button, Esc, ✕).</summary>

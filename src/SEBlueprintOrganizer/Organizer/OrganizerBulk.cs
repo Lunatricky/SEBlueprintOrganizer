@@ -342,6 +342,7 @@ namespace SEBlueprintOrganizer
         {
             Text = "Clean up first?";
             Theme.Dialog(this);
+            DialogLayout.Fixed(this);   // v15: listed in DialogLayout.FixedDialogs (message-box style)
             ClientSize = new Size(560, 190);
             Padding = new Padding(16, 14, 16, 12);
             var msg = new Label { Dock = DockStyle.Top, AutoSize = false, Height = 84, ForeColor = Theme.Txt, Font = new Font("Segoe UI", 10f), Text = a.Message };

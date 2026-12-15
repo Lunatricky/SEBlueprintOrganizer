@@ -110,8 +110,9 @@ namespace SEBlueprintOrganizer
         /// <summary>v12: "Delete older versions of X": pick the date, "Show plan" or Cancel (Esc / ✕ = Cancel). Built here so the dialog audit can check it.</summary>
         internal static Form OlderThanDialog(string family, DateTime def)
         {
-            var d = new Form();
+            var d = new QuietForm { Name = "OlderThanDialog" };
             Theme.Dialog(d);
+            DialogLayout.Fixed(d);   // v15: listed in DialogLayout.FixedDialogs (nothing could use more room)
             d.Text = "Delete older versions of " + family; d.ClientSize = new Size(440, 140);
             d.Controls.Add(new Label { Text = "Delete versions last changed before:", Left = 14, Top = 16, Width = 300 });
             var dt = new DateTimePicker { Left = 14, Top = 40, Width = 220, Format = DateTimePickerFormat.Custom, CustomFormat = "yyyy-MM-dd HH:mm", Value = def };
@@ -266,7 +267,7 @@ namespace SEBlueprintOrganizer
             Controls.Add(new Label { Text = "Source", Left = 430, Top = 307, Width = 60, ForeColor = Theme.Dim });
             Controls.Add(new Label { Left = 494, Top = 307, Width = 250, Text = _sc.Source ?? "-", ForeColor = Theme.Txt });
             lab("lastPushed", 332);
-            _pushes = new DataGridView { Left = 116, Top = 332, Width = 628, Height = 140 };
+            _pushes = new DataGridView { Left = 116, Top = 332, Width = 628, Height = 140, Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right };   // v15: grows with the window
             Theme.StyleGrid(_pushes);
             GridSort.Enable(_pushes);
             _pushes.ReadOnly = false;
@@ -284,7 +285,7 @@ namespace SEBlueprintOrganizer
             Controls.Add(_pushes);
             Controls.Add(new Label
             {
-                Left = 14, Top = 480, Width = 730, Height = 96, ForeColor = Theme.Dim,
+                Left = 14, Top = 480, Width = 730, Height = 96, ForeColor = Theme.Dim, Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
                 Text = "SHA, branch and time are filled in on every push; set Tested to true / false after you ran the test in game (null = not run yet).\n\n" +
                        "Open check: the game ignores this file, but whether an in-game Ctrl+B re-save keeps bpo-notes.json in the blueprint folder is not yet known. SE Blueprint Organizer notices if it disappears and offers to restore it.\n\n" +
                        "Save rewrites only the notes file (the snapshots in Blueprints\\.history keep earlier versions of it). bp.sbc is not touched.",

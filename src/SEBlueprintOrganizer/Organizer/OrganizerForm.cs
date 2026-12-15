@@ -70,6 +70,7 @@ namespace SEBlueprintOrganizer
         public OrganizerForm(AppSettings s)
         {
             S = s;
+            DialogLayout.Settings = s;   // v15: dialog sizes and splitters are remembered in this settings.json
             P = new Pusher(s);
             Text = AppTitle;
             BackColor = Theme.Bg; ForeColor = Theme.Txt; Font = Theme.Ui;
@@ -1405,20 +1406,20 @@ namespace SEBlueprintOrganizer
         public BatchSummaryDialog(string title, string text, List<string> lines)
         {
             Text = title;
-            Theme.Dialog(this);
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = false;
+            Theme.Dialog(this);   // v15: resizable; the text scrolls when it does not fit
+            ShowInTaskbar = false;
             StartPosition = FormStartPosition.CenterParent;
             var body = text + (lines.Count > 0 ? "\n\n" + string.Join("\n", lines.Take(20)) + (lines.Count > 20 ? "\n… and " + (lines.Count - 20) + " more" : "") : "");
             var lbl = new Label { AutoSize = true, MaximumSize = new Size(620, 0), ForeColor = Theme.Txt, Font = new Font("Segoe UI", 9.5f), Text = body, Location = new Point(18, 16) };
-            Controls.Add(lbl);
+            Controls.Add(DialogLayout.TextArea(lbl));
             var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 48, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(10, 8, 10, 0), BackColor = Theme.Bg };
             var ok = Theme.Button("OK", true); ok.DialogResult = DialogResult.OK;
             bar.Controls.Add(ok);
             Controls.Add(bar);
             AcceptButton = ok; CancelButton = ok;
             var w = Math.Max(420, Math.Min(680, lbl.PreferredWidth + 40));
-            ClientSize = new Size(w, lbl.PreferredHeight + 16 + 48 + 14);
+            lbl.MaximumSize = new Size(w - 36, 0);
+            ClientSize = new Size(w, DialogLayout.TextHeight(lbl.PreferredHeight + 16 + 8 + 48 + 14));
         }
     }
 }

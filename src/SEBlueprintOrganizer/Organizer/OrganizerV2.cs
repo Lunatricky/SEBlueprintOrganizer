@@ -428,7 +428,6 @@ namespace SEBlueprintOrganizer
             _sum = new Label { AutoSize = true, MaximumSize = new Size(440, 0), Font = Theme.UiBold, ForeColor = Theme.Dim, Text = "Pick what to compare with and press Compare.", Margin = new Padding(0, 6, 0, 0) };
             pics.Controls.Add(ca, 0, 0); pics.Controls.Add(cb, 1, 0); pics.Controls.Add(_sum, 2, 0);
 
-            var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, BackColor = Theme.Bg, SplitterDistance = 200 };
             _g = Dlg.Grid();
             _g.AccessibleName = "Grid differences";
             OrganizerForm.AddCol(_g, "grid", "Grid", 300, fill: true);
@@ -443,7 +442,7 @@ namespace SEBlueprintOrganizer
                 ev.CellStyle.ForeColor = d.Identical ? Theme.Ok : d.OnlyInA || d.OnlyInB ? Theme.Bad : Theme.Warn;
             };
             _report = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, BackColor = Theme.LogBg, ForeColor = Theme.Txt, Font = Theme.Mono, BorderStyle = BorderStyle.None };
-            split.Panel1.Controls.Add(_g); split.Panel2.Controls.Add(_report);
+            var split = DialogLayout.Split("compareReport", _g, _report, 400, 90, 60);   // v15: dark splitter, position remembered
             var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, BackColor = Theme.Bg, Padding = new Padding(0, 8, 0, 0) };
             var close = Theme.Button("Cancel"); close.Click += (o, ev) => Close();
             var copy = Theme.Button("Copy report"); copy.Click += (o, ev) => { if (_report.Text.Length > 0) Clipboard.SetText(_report.Text); };

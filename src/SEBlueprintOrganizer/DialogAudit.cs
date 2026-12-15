@@ -186,6 +186,94 @@ namespace SEBlueprintOrganizer
             };
         }
 
+        /// <summary>
+        /// v15: <c>bpo layout-audit</c> (no window handles, safe while someone works at the PC). Every dialog is resizable (sizable border,
+        /// maximize box, a minimum size no bigger than its size) unless it is listed in DialogLayout.FixedDialogs; every grid / list / tree in
+        /// every dialog and in the main window has the capped mouse wheel; a dialog with two or more tables has a splitter; and the wheel step
+        /// rule holds. 0 = no problems.
+        /// </summary>
+        public static int LayoutAudit(AppSettings s)
+        {
+            var sandbox = Path.Combine(Path.GetTempPath(), "bpo-layout-audit");
+            var bpDir = Path.Combine(sandbox, "Blueprints", "local", "Sample");
+            Directory.CreateDirectory(bpDir);
+            var keep = DialogLayout.Settings;
+            var p = new Pusher(s);
+            var index = new BlueprintIndex(Path.Combine(sandbox, "bpindex.json"), Path.Combine(sandbox, "Blueprints", "local"));
+            var e = new BpEntry { Name = "Sample", Path = bpDir, RelPath = "Sample" };
+            OrganizerForm f = null;
+            Func<OrganizerForm> form = () => f ?? (f = new OrganizerForm(s));
+            var cases = Cases(s, sandbox, bpDir, e, p, index, form);
+            var cd = typeof(ChoiceDialog);
+            var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+            var names = string.Join("\n", Enumerable.Range(1, 40).Select(i => "Ships/Blueprint " + i));
+            cases.Add(new DialogCase { Name = "Kill confirm (ChoiceDialog, 40 names)", Make = () => (Form)Activator.CreateInstance(cd, flags, null, new object[] { "Kill", "Kill 40 blueprints?\n\n" + names, true, new[] { ChoiceDialog.Action("Kill", DialogResult.Yes) } }, null) });
+            cases.Add(new DialogCase { Name = "Batch summary (BatchSummaryDialog)", Make = () => new BatchSummaryDialog("Kill", "Kill: 3 deleted", new List<string> { "a", "b" }) });
+            cases.Add(new DialogCase { Name = "Add to family (MergeDialog)", Make = () => OrganizerForm.MergeDialog("Add to family", "x", new List<string> { "Warthog" }, "Warthog", "Add to family") });
+            var bad = 0; var grids = 0; var fixedN = 0;
+            Action<string> fail = m => { bad++; Console.WriteLine("FAIL  " + m); };
+            Func<Control, List<Control>> tables = root => Descendants(root).Where(DialogLayout.IsWheelTarget).ToList();
+            foreach (var c in cases)
+            {
+                Form d;
+                try { d = c.Make(); }
+                catch (Exception ex)
+                {
+                    var inner = ex; while (inner is System.Reflection.TargetInvocationException && inner.InnerException != null) inner = inner.InnerException;
+                    fail(c.Name + ": could not be built: " + inner.GetType().Name + ": " + inner.Message); continue;
+                }
+                using (d)
+                {
+                    var key = DialogLayout.KeyOf(d);
+                    var probs = new List<string>();
+                    string why;
+                    if (DialogLayout.FixedDialogs.TryGetValue(key, out why))
+                    {
+                        fixedN++;
+                        Console.WriteLine("fixed " + c.Name + " [" + key + "]: " + why);
+                    }
+                    else
+                    {
+                        if (d.FormBorderStyle != FormBorderStyle.Sizable) probs.Add("border is " + d.FormBorderStyle + ", not Sizable");
+                        if (!d.MaximizeBox) probs.Add("no maximize box");
+                        DialogLayout.Prepare(d);
+                        if (d.MinimumSize.IsEmpty) probs.Add("no minimum size");
+                        else if (d.MinimumSize.Width > d.Width || d.MinimumSize.Height > d.Height) probs.Add("minimum size " + d.MinimumSize + " is bigger than its size " + d.Size);
+                    }
+                    var ts = tables(d);
+                    grids += ts.Count;
+                    foreach (var g in ts.Where(x => !DialogLayout.HasCappedWheel(x))) probs.Add(g.GetType().Name + " '" + (g.Name ?? "") + "' has no capped mouse wheel");
+                    var stacked = ts.Count(x => x is DataGridView || x is ListView);
+                    if (stacked >= 2 && !DialogLayout.Splits(d).Any() && !SideBySide.ContainsKey(key)) probs.Add(stacked + " tables but no splitter between them");
+                    if (d.IsHandleCreated) probs.Add("the dialog window was created (the audit must not show anything)");   // a DataGridView makes its own parked handles; no window
+                    if (probs.Count == 0) Console.WriteLine("ok    " + c.Name + " [" + key + "]" + (ts.Count > 0 ? "  " + Plural.N(ts.Count, "table") : "") + (DialogLayout.Splits(d).Any() ? ", " + Plural.N(DialogLayout.Splits(d).Count(), "splitter") : ""));
+                    foreach (var pr in probs) fail(c.Name + " [" + key + "]: " + pr);
+                }
+            }
+            try
+            {
+                var main = form();
+                var ts = tables(main);
+                grids += ts.Count;
+                foreach (var g in ts.Where(x => !DialogLayout.HasCappedWheel(x))) fail("main window: " + g.GetType().Name + " '" + (g.Name ?? "") + "' has no capped mouse wheel");
+                Console.WriteLine("main window: " + Plural.N(ts.Count, "grid / list / tree", "grids / lists / trees") + " checked");
+                main.Dispose();
+            }
+            catch (Exception ex) { fail("main window could not be checked: " + ex.GetType().Name + ": " + ex.Message); }
+            DialogLayout.Settings = keep;
+            // the wheel step: (fully visible rows - 1), at least 1, never more than the Windows setting
+            var steps = new[] { new[] { 3, 3, 2 }, new[] { 1, 3, 1 }, new[] { 2, 3, 1 }, new[] { 10, 3, 3 }, new[] { 10, -1, 9 }, new[] { 0, 3, 1 }, new[] { 4, 10, 3 } };
+            foreach (var st in steps)
+                if (UiRules.WheelStep(st[0], st[1]) != st[2]) fail("wheel step for " + st[0] + " visible rows, Windows " + st[1] + " lines: " + UiRules.WheelStep(st[0], st[1]) + ", expected " + st[2]);
+            Console.WriteLine("wheel step: 3 rows visible, Windows 3 lines -> " + UiRules.WheelStep(3, 3) + " row(s) per notch");
+            Console.WriteLine(cases.Count + " dialogs checked (" + fixedN + " fixed by design), " + grids + " grids / lists / trees");
+            Console.WriteLine("layout audit: " + bad + " problems");
+            return bad == 0 ? 0 : 1;
+        }
+
+        /// <summary>v15: dialogs whose tables sit side by side (or one is a small field of a form), so they need no splitter.</summary>
+        static readonly Dictionary<string, string> SideBySide = new Dictionary<string, string>();
+
         /// <summary>v13: BusyCursor.Off clears the wait cursor everywhere, also on a grid that kept it as its own Cursor (no window handles).</summary>
         public static int CursorAudit()
         {
@@ -343,6 +431,46 @@ namespace SEBlueprintOrganizer
         /// Builds every dialog of the app (never shown) with dummy data in a sandbox folder and checks the Cancel rule.
         /// Returns 0 when all follow the rule.
         /// </summary>
+        /// <summary>v15: one dialog the audits build (never shown).</summary>
+        public sealed class DialogCase { public string Name; public Func<Form> Make; public bool Destructive, DisplayOnly; }
+
+        /// <summary>v15: every dialog of the app with dummy data, shared by dialog-audit (Cancel rule) and layout-audit (resizable, wheel cap).</summary>
+        static List<DialogCase> Cases(AppSettings s, string sandbox, string bpDir, BpEntry e, Pusher p, BlueprintIndex index, Func<OrganizerForm> form)
+        {
+            var list = new List<DialogCase>();
+            void add(string name, Func<Form> make, bool destructive = false, bool displayOnly = false) { list.Add(new DialogCase { Name = name, Make = make, Destructive = destructive, DisplayOnly = displayOnly }); }
+            var cd = typeof(ChoiceDialog);
+            var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+            add("ChoiceDialog: Yes / Cancel", () => (Form)Activator.CreateInstance(cd, flags, null, new object[] { "Snapshot and delete?", "Delete 3 blueprints?", false, new[] { ChoiceDialog.Action("Delete", DialogResult.Yes) } }, null));
+            add("ChoiceDialog: destructive, Cancel is the default", () => (Form)Activator.CreateInstance(cd, flags, null, new object[] { "Snapshot and delete?", "Delete 3 blueprints?", true, new[] { ChoiceDialog.Action("Snapshot and delete", DialogResult.Yes) } }, null), true);
+            add("ChoiceDialog: three choices (Replace tags?)", () => (Form)Activator.CreateInstance(cd, flags, null, new object[] { "Replace tags?", "Some PBs carry another tag.", false, new[] { ChoiceDialog.Action("Replace", DialogResult.Yes), ChoiceDialog.Action("Leave those PBs out", DialogResult.No) } }, null));
+            add("Clean up first? (CleanupAdviceDialog)", () => new CleanupAdviceDialog(new CleanupAdvice { ExactGroups = 1, ExactCopies = 1, NestedBlueprints = 1 }));
+            add("Tag replace (TagReplaceDialog)", () => new TagReplaceDialog("Sample", new Project(s, sandbox, new Manifest { Code = "FS" }), new List<TagConflict>()));
+            add("Pick programmable blocks (PickerForm)", () => new PickerForm("Pick", "Pick the PBs", new List<PbInfo>(), "OK"));
+            add("Push to all or one (AllOrOneForm)", () => new AllOrOneForm("Sample", "[FS]", 2));
+            add("Blueprint chooser / Families (BlueprintChooser)", () => new BlueprintChooser(index, new List<Project>()));
+            add("Families (BlueprintChooser, families mode)", () => new BlueprintChooser(index, new List<Project>(), p, null, null, true));
+            add("New project (NewProjectForm)", () => new NewProjectForm(sandbox, s));
+            add("Make test copy (CopyTestForm)", () => new CopyTestForm(new List<Project>(), null, "Sample", "TEST-"));
+            add("Notes file (SidecarForm)", () => new SidecarForm(p, index, bpDir, new List<Project>(), null));
+            add("Check / apply setup (SetupForm)", () => new SetupForm(p, bpDir, null));
+            add("Merge into family (Library / Duplicates)", () => OrganizerForm.MergeDialog("Merge into family", "Put 2 selected blueprints into one family. It is saved in each blueprint's notes file, a snapshot is taken first, and Remove from family undoes it. Nothing is deleted.", new List<string> { "Sample family", "Other family" }, "Sample family"));
+            add("Delete older versions: date (Families dialog)", () => BlueprintChooser.OlderThanDialog("Sample family", DateTime.Today));
+            add("Missing notes files (MissingSidecarsForm)", () => new MissingSidecarsForm(p, index));
+            add("Find projects (ProjectFinderDialog)", () => new ProjectFinderDialog(s));
+            add("Move (MoveDialog)", () => new MoveDialog(e, new List<string> { "Ships" }));
+            add("Update scripts (UpdateDialog)", () => new UpdateDialog(form(), new List<BpEntry> { e }, (List<string>)null));
+            add("Tests (TestsDialog)", () => new TestsDialog(form(), e, null));
+            add("Assign script (AssignScriptDialog)", () => new AssignScriptDialog(form(), e, null));
+            add("Projections (ProjectionsDialog)", () => new ProjectionsDialog(form(), e));
+            add("Compare (CompareDialog)", () => new CompareDialog(form(), e, null, null));
+            add("Find blueprints (FindGridsDialog)", () => new FindGridsDialog(form(), new FindResult { Script = new ScriptSource { Title = "Sample", Text = "" } }));
+            add("Find blueprints for all Workshop scripts (FindAllDialog)", () => new FindAllDialog(form(), new BulkFindResult()));
+            add("Results (ResultsDialog, display only)", () => new ResultsDialog(new List<GridUpdateResult>()), false, true);
+            add("Static test summary (StaticSummaryDialog, display only)", () => new StaticSummaryDialog(new List<StaticReport>()), false, true);
+            return list;
+        }
+
         public static int Run(AppSettings s)
         {
             var sandbox = Path.Combine(Path.GetTempPath(), "bpo-dialog-audit");
@@ -369,35 +497,7 @@ namespace SEBlueprintOrganizer
                 }
             }
 
-            var cd = typeof(ChoiceDialog);
-            var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
-            Try("ChoiceDialog: Yes / Cancel", () => (Form)Activator.CreateInstance(cd, flags, null, new object[] { "Snapshot and delete?", "Delete 3 blueprints?", false, new[] { ChoiceDialog.Action("Delete", DialogResult.Yes) } }, null));
-            Try("ChoiceDialog: destructive, Cancel is the default", () => (Form)Activator.CreateInstance(cd, flags, null, new object[] { "Snapshot and delete?", "Delete 3 blueprints?", true, new[] { ChoiceDialog.Action("Snapshot and delete", DialogResult.Yes) } }, null), true);
-            Try("ChoiceDialog: three choices (Replace tags?)", () => (Form)Activator.CreateInstance(cd, flags, null, new object[] { "Replace tags?", "Some PBs carry another tag.", false, new[] { ChoiceDialog.Action("Replace", DialogResult.Yes), ChoiceDialog.Action("Leave those PBs out", DialogResult.No) } }, null));
-            Try("Clean up first? (CleanupAdviceDialog)", () => new CleanupAdviceDialog(new CleanupAdvice { ExactGroups = 1, ExactCopies = 1, NestedBlueprints = 1 }));
-            Try("Tag replace (TagReplaceDialog)", () => new TagReplaceDialog("Sample", new Project(s, sandbox, new Manifest { Code = "FS" }), new List<TagConflict>()));
-            Try("Pick programmable blocks (PickerForm)", () => new PickerForm("Pick", "Pick the PBs", new List<PbInfo>(), "OK"));
-            Try("Push to all or one (AllOrOneForm)", () => new AllOrOneForm("Sample", "[FS]", 2));
-            Try("Blueprint chooser / Families (BlueprintChooser)", () => new BlueprintChooser(index, new List<Project>()));
-            Try("Families (BlueprintChooser, families mode)", () => new BlueprintChooser(index, new List<Project>(), p, null, null, true));
-            Try("New project (NewProjectForm)", () => new NewProjectForm(sandbox, s));
-            Try("Make test copy (CopyTestForm)", () => new CopyTestForm(new List<Project>(), null, "Sample", "TEST-"));
-            Try("Notes file (SidecarForm)", () => new SidecarForm(p, index, bpDir, new List<Project>(), null));
-            Try("Check / apply setup (SetupForm)", () => new SetupForm(p, bpDir, null));
-            Try("Merge into family (Library / Duplicates)", () => OrganizerForm.MergeDialog("Merge into family", "Put 2 selected blueprints into one family. It is saved in each blueprint's notes file, a snapshot is taken first, and Remove from family undoes it. Nothing is deleted.", new List<string> { "Sample family", "Other family" }, "Sample family"));
-            Try("Delete older versions: date (Families dialog)", () => BlueprintChooser.OlderThanDialog("Sample family", DateTime.Today));
-            Try("Missing notes files (MissingSidecarsForm)", () => new MissingSidecarsForm(p, index));
-            Try("Find projects (ProjectFinderDialog)", () => new ProjectFinderDialog(s));
-            Try("Move (MoveDialog)", () => new MoveDialog(e, new List<string> { "Ships" }));
-            Try("Update scripts (UpdateDialog)", () => new UpdateDialog(form(), new List<BpEntry> { e }, (List<string>)null));
-            Try("Tests (TestsDialog)", () => new TestsDialog(form(), e, null));
-            Try("Assign script (AssignScriptDialog)", () => new AssignScriptDialog(form(), e, null));
-            Try("Projections (ProjectionsDialog)", () => new ProjectionsDialog(form(), e));
-            Try("Compare (CompareDialog)", () => new CompareDialog(form(), e, null, null));
-            Try("Find blueprints (FindGridsDialog)", () => new FindGridsDialog(form(), new FindResult { Script = new ScriptSource { Title = "Sample", Text = "" } }));
-            Try("Find blueprints for all Workshop scripts (FindAllDialog)", () => new FindAllDialog(form(), new BulkFindResult()));
-            Try("Results (ResultsDialog, display only)", () => new ResultsDialog(new List<GridUpdateResult>()), false, true);
-            Try("Static test summary (StaticSummaryDialog, display only)", () => new StaticSummaryDialog(new List<StaticReport>()), false, true);
+            foreach (var c in Cases(s, sandbox, bpDir, e, p, index, form)) Try(c.Name, c.Make, c.Destructive, c.DisplayOnly);
 
             var headBad = 0;
             try { headBad = HeadRowCheck(form()); }

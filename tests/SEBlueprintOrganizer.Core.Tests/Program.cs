@@ -99,6 +99,7 @@ namespace SEBlueprintOrganizer.Core.Tests
                 new KeyValuePair<string, Action>("v13 CdEdits", CdEditTests),
                 new KeyValuePair<string, Action>("v14 Untagged update", UntaggedUpdateTests),
                 new KeyValuePair<string, Action>("v14 PB picks", PbPickEditTests),
+                new KeyValuePair<string, Action>("v15 UI places", UiPlaceTests),
                 new KeyValuePair<string, Action>("v13 FamilySnapshots", FamilySnapshotTests),
                 new KeyValuePair<string, Action>("v13 FamilyMigration", FamilyMigrationTests),
             };

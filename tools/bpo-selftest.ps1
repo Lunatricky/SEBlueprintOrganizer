@@ -710,6 +710,11 @@ if (Test-Path $srcDir) {
   # v13: Update scripts dialog: blueprint picker (all selected), PB tab strip (overflow, wheel, 8 px), invalid edits block; no window handles
   $r = Run @('update-dialog-audit')
   Check "v13 update dialog: update-dialog-audit (picker all selected, Select none blocks, tabs overflow / wheel / 8 px, invalid edits block)" ($r.Code -eq 0 -and $r.Out -match 'update dialog audit: 0 problems') $r.Out
+  # v15: every dialog resizable (the fixed ones listed in DialogLayout.FixedDialogs with a reason), every grid / list / tree has the capped wheel
+  $r = Run @('layout-audit')
+  Check "v15 layout: layout-audit (no window): dialogs resizable with a minimum size (fixed ones listed with a reason), every grid / list / tree has the capped wheel, stacked tables have a splitter, wheel step = visible rows - 1" ($r.Code -eq 0 -and $r.Out -match 'layout audit: 0 problems' -and $r.Out -match 'Update scripts \(UpdateDialog\).*2 splitters') $r.Out
+  $rawForms = @(Get-ChildItem $srcDir -Recurse -Filter *.cs | Where-Object { $_.Name -ne 'DialogAudit.cs' -and $_.Name -ne 'DialogLayout.cs' } | Select-String -Pattern 'new Form\(\)|FormBorderStyle\.Fixed|MaximizeBox\s*=\s*false')
+  Check "v15 layout: no plain Form and no fixed border outside DialogLayout (dialogs derive QuietForm; fixed ones call DialogLayout.Fixed)" ($rawForms.Count -eq 0) (($rawForms | ForEach-Object { $_.Filename + ':' + $_.LineNumber }) -join ', ')
   $tickWords = @(Select-String -Path (Join-Path $srcDir 'Organizer\UpdateDialog.cs'),(Join-Path $srcDir 'Organizer\CdTabStrip.cs') -Pattern '"[^"]*\b[Tt]ick(ed|s)?\b[^"]*"' | Where-Object { $_.Line -notmatch 'Name = "tick"|Columns\["tick"\]|Cells\["tick"\]|Name != "tick"' })
   Check "v13 update dialog: user text says select / selected, never tick" ($tickWords.Count -eq 0) (($tickWords | ForEach-Object { $_.Filename + ':' + $_.LineNumber }) -join ', ')
   # v13: the wait cursor is only set through BusyCursor (Off also clears a grid that kept it), so it cannot stay on after the work ends

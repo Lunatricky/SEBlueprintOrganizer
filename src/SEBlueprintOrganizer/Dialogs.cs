@@ -81,6 +81,7 @@ namespace SEBlueprintOrganizer
         public AllOrOneForm(string bpName, string tag, int n)
         {
             Theme.Dialog(this);
+            DialogLayout.Fixed(this);   // v15: listed in DialogLayout.FixedDialogs (nothing could use more room)
             Text = "Several " + tag + " blocks"; ClientSize = new System.Drawing.Size(460, 130);
             var lbl = new Label { Text = n + " programmable blocks in " + bpName + " are tagged " + tag + ".\nPush to all of them, or choose which ones?", Dock = DockStyle.Top, Height = 64, Padding = new Padding(14, 14, 14, 0) };
             var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 50, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(10, 10, 4, 0), BackColor = Theme.Panel };
@@ -434,9 +435,9 @@ namespace SEBlueprintOrganizer
             _hint = new Label { Left = 214, Top = y - 6, Width = 326, Height = 20, ForeColor = Theme.Dim, Font = new System.Drawing.Font("Segoe UI", 8f) };
             Controls.Add(_hint); y += 22;
             Controls.Add(new Label { Text = "Custom Data sections\nthe script owns\n(one per line, * allowed)", Left = 14, Top = y + 2, Width = 190, Height = 54, ForeColor = Theme.Dim });
-            _sections = new TextBox { Left = 214, Top = y, Width = 326, Height = 130, Multiline = true, ScrollBars = ScrollBars.Vertical, BackColor = Theme.Panel, ForeColor = Theme.Txt, BorderStyle = BorderStyle.FixedSingle, Font = Theme.Mono, AcceptsReturn = true };
+            _sections = new TextBox { Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right, Left = 214, Top = y, Width = 326, Height = 130, Multiline = true, ScrollBars = ScrollBars.Vertical, BackColor = Theme.Panel, ForeColor = Theme.Txt, BorderStyle = BorderStyle.FixedSingle, Font = Theme.Mono, AcceptsReturn = true };
             Controls.Add(_sections); y += 138;
-            _own = new CheckBox { Text = "The script's PB Custom Data is entirely its own (not INI)", Left = 214, Top = y, AutoSize = true, ForeColor = Theme.Txt };
+            _own = new CheckBox { Anchor = AnchorStyles.Bottom | AnchorStyles.Left, Text = "The script's PB Custom Data is entirely its own (not INI)", Left = 214, Top = y, AutoSize = true, ForeColor = Theme.Txt };
             tip.SetToolTip(_own, "Clearing then empties the target programmable block's Custom Data completely. Leave off if the script keeps INI sections.");
             Controls.Add(_own); y += 30;
             var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 48, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(10, 10, 4, 0), BackColor = Theme.Panel };

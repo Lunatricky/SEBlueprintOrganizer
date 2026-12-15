@@ -99,12 +99,10 @@ namespace SEBlueprintOrganizer
             split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 64));
             split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 36));
 
-            var left = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 5, ColumnCount = 1, BackColor = Theme.Bg, Margin = new Padding(0, 0, 12, 0) };
+            var left = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1, BackColor = Theme.Bg, Margin = new Padding(0, 0, 12, 0) };
             left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            left.RowStyles.Add(new RowStyle(SizeType.Percent, 70));
-            left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            left.RowStyles.Add(new RowStyle(SizeType.Percent, 30));
+            left.RowStyles.Add(new RowStyle(SizeType.Percent, 100));   // v15: the checks and the flagged list, with a splitter between them
             var head = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Theme.Bg };
             head.Controls.Add(Dlg.Title("Static test"));
             head.Controls.Add(Dlg.Note("Reads the file only: it never writes, fixes or restores.", Theme.Dim, 640));
@@ -142,10 +140,14 @@ namespace SEBlueprintOrganizer
                 if (col == "mark") ev.CellStyle.ForeColor = Dlg.StateColor(c.State);
                 else if (col == "result" && c.State == CheckState.Skipped) ev.CellStyle.ForeColor = Theme.Dim;
             };
-            left.Controls.Add(_checks, 0, 2);
-            left.Controls.Add(Theme.Label("Flagged for manual review: other scripts' sections in a script PB (never removed automatically)", Theme.Warn), 0, 3);
+            var flagged = Theme.Label("Flagged for manual review: other scripts' sections in a script PB (never removed automatically)", Theme.Warn);
             _foreign = new ListBox { Dock = DockStyle.Fill, BackColor = Theme.Panel, ForeColor = Theme.Txt, BorderStyle = BorderStyle.None, IntegralHeight = false };
-            left.Controls.Add(_foreign, 0, 4);
+            var fpane = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1, BackColor = Theme.Bg, Margin = Padding.Empty };
+            fpane.RowStyles.Add(new RowStyle(SizeType.AutoSize)); fpane.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            fpane.Controls.Add(flagged, 0, 0); fpane.Controls.Add(_foreign, 0, 1);
+            var checksSplit = DialogLayout.Split("testsChecks", _checks, fpane, 700, 90, 60);
+            checksSplit.Margin = Padding.Empty;
+            left.Controls.Add(checksSplit, 0, 2);
 
             var right = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Theme.Panel, Padding = new Padding(12) };
             right.Controls.Add(Dlg.Title("Runtime test"));
@@ -289,6 +291,7 @@ namespace SEBlueprintOrganizer
             _folder.Text = LibraryScan.FolderOf(e.RelPath) == "" ? "(local)" : LibraryScan.FolderOf(e.RelPath);
             flow.Controls.Add(_folder);
             ComboFrame.Wrap(_folder);   // v12f: editable combo: border on all four sides, no flicker
+            DialogLayout.StretchFlow(flow);   // v15: the notes and the folder box widen with the window
             var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, BackColor = Theme.Bg };
             var ok = Theme.Button("Move", true);
             ok.Click += (o, ev) => { if (Folder.Contains("..")) { MessageBox.Show(this, "Stay inside local."); return; } DialogResult = DialogResult.OK; };

@@ -67,18 +67,20 @@ namespace SEBlueprintOrganizer
                 "Each blueprint: one snapshot to .history before its first write → write all its scripts → read back and check → restore from the snapshot if the check fails."));
             top.Controls.Add(Dlg.Note("The Result column can be edited for this update only (it is not remembered): edited values are highlighted; right-click one for Use current / Use default.", Theme.Txt));
 
-            var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 8, BackColor = Theme.Bg };
-            body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            body.RowStyles.Add(new RowStyle(SizeType.Absolute, _single ? 92 : 120)); // v14: header + about 3 script rows (one blueprint) or 4 blueprint rows
-            body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 136)); // v14: header + about 5 PB rows
-            body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            body.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            // v15: three sections (scripts or blueprints / PBs per script / Custom Data merge preview) with dark splitters between them, so the
+            // user picks which one gets the room; the splitter positions and the window size are remembered (DialogLayout)
+            TableLayoutPanel Section(params SizeType[] rows)
+            {
+                var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = rows.Length, BackColor = Theme.Bg, Margin = Padding.Empty };
+                foreach (var r in rows) t.RowStyles.Add(r == SizeType.Percent ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.AutoSize));
+                return t;
+            }
+            var s1 = Section(SizeType.AutoSize, SizeType.Percent);
+            var s2 = Section(SizeType.AutoSize, SizeType.Percent);
+            var s3 = Section(SizeType.AutoSize, SizeType.AutoSize, SizeType.Percent, SizeType.AutoSize);
             if (_single)
             {
-                body.Controls.Add(Theme.Label("Scripts to push", Theme.Txt, Theme.UiBold), 0, 0);
+                s1.Controls.Add(Theme.Label("Scripts to push", Theme.Txt, Theme.UiBold), 0, 0);
                 _codes = Dlg.Grid();
                 OrganizerForm.AddCol(_codes, "code", "Script", 70);
                 OrganizerForm.AddCol(_codes, "blocks", "Blocks", 260);
@@ -86,7 +88,7 @@ namespace SEBlueprintOrganizer
                 OrganizerForm.AddCol(_codes, "status", "Plan", 260, fill: true);
                 OrganizerForm.AddCol(_codes, "cd", "Custom Data", 230);
                 _codes.Rows.Add("", "Reading the blueprint…", "", "", "");
-                body.Controls.Add(_codes, 0, 1);
+                s1.Controls.Add(_codes, 0, 1);
             }
             else
             {
@@ -95,7 +97,7 @@ namespace SEBlueprintOrganizer
                 var all = Theme.Button("Select all"); all.Margin = new Padding(0, 0, 8, 0); all.Click += (o, e) => SelectAllBlueprints(true);
                 var none = Theme.Button("Select none"); none.Margin = new Padding(0, 0, 8, 0); none.Click += (o, e) => SelectAllBlueprints(false);
                 ph.Controls.Add(all); ph.Controls.Add(none);
-                body.Controls.Add(ph, 0, 0);
+                s1.Controls.Add(ph, 0, 0);
                 _picker = Dlg.Grid(); _picker.Name = "picker";
                 _picker.Columns.Add(new DataGridViewCheckBoxColumn { Name = "tick", HeaderText = "Select", Width = 54 });
                 OrganizerForm.AddCol(_picker, "bp", "Blueprint", 280);
@@ -117,7 +119,7 @@ namespace SEBlueprintOrganizer
                 };
                 _picker.KeyDown += (o, e) => { if (e.KeyCode == Keys.Space && _picker.CurrentRow != null) { ToggleBlueprint(_picker.CurrentRow.Index); e.Handled = true; } };
                 _picker.SelectionChanged += (o, e) => { var r = _picker.CurrentRow; if (r != null && r.Tag is BpEntry && IsHandleCreated) ShowBlueprint((BpEntry)r.Tag); };
-                body.Controls.Add(_picker, 0, 1);
+                s1.Controls.Add(_picker, 0, 1);
             }
 
             // v14: every PB each script can be written to: tagged ones, their projected copies and untagged PBs found by their program
@@ -126,7 +128,7 @@ namespace SEBlueprintOrganizer
             _pbNote = new Label { Name = "pbNote", Text = "", AutoSize = true, ForeColor = Theme.Dim, Margin = new Padding(0, 3, 8, 0) };
             new ToolTip().SetToolTip(_pbNote, "Tagged PBs, exact, build stamp and likely matches are selected; possible matches and projected copies of the ship's main grid are listed, not selected. Select a row to change it for this update.");
             pbh.Controls.Add(_pbNote);
-            body.Controls.Add(pbh, 0, 2);
+            s2.Controls.Add(pbh, 0, 0);
             _pbs = Dlg.Grid(); _pbs.Name = "pbs"; _pbs.AccessibleName = "Programmable blocks per script";
             _pbs.Columns.Add(new DataGridViewCheckBoxColumn { Name = "tick", HeaderText = "Select", Width = 54 });
             OrganizerForm.AddCol(_pbs, "code", "Script", 60);
@@ -149,17 +151,17 @@ namespace SEBlueprintOrganizer
                 if (col == "match") e.CellStyle.ForeColor = c.Match == null || c.Match.Kind == ScriptMatch.Kind.Exact || c.Match.Kind == ScriptMatch.Kind.Stamp ? Theme.Ok : c.Match.IsLikely ? Theme.Acc : Theme.Warn;
                 else if (col == "note" || col == "where") e.CellStyle.ForeColor = Theme.Dim;
             };
-            body.Controls.Add(_pbs, 0, 3);
+            s2.Controls.Add(_pbs, 0, 1);
 
             var mh = new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = Theme.Bg, Margin = new Padding(0, 8, 0, 8) };
             mh.Controls.Add(new Label { Text = "Custom Data merge preview", AutoSize = true, ForeColor = Theme.Txt, Font = Theme.UiBold, Margin = new Padding(0, 0, 8, 0) });
             _mergeNote = new Label { Text = "", AutoSize = true, ForeColor = Theme.Dim, Margin = new Padding(0, 3, 8, 0) };
             mh.Controls.Add(_mergeNote);
-            body.Controls.Add(mh, 0, 4);
+            s3.Controls.Add(mh, 0, 0);
 
             _tabs = new CdTabStrip { Dock = DockStyle.Fill, Visible = false };
             _tabs.SelectedChanged += (o, e) => FillMerge();
-            body.Controls.Add(_tabs, 0, 5);
+            s3.Controls.Add(_tabs, 0, 1);
 
             _merge = Dlg.Grid(); _merge.Name = "merge";
             _merge.ReadOnly = false;
@@ -250,9 +252,9 @@ namespace SEBlueprintOrganizer
                 useDef.Text = "Use default (" + m.Default + ")";
                 _cellMenu.Show(_merge, _merge.PointToClient(Cursor.Position));
             };
-            body.Controls.Add(_merge, 0, 6);
+            s3.Controls.Add(_merge, 0, 2);
             _editNote = new Label { Text = "", AutoSize = true, ForeColor = Theme.Dim, Margin = new Padding(0, 8, 0, 0) };
-            body.Controls.Add(_editNote, 0, 7);
+            s3.Controls.Add(_editNote, 0, 3);
 
             var opts = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Theme.Bg, Padding = new Padding(0, 8, 0, 0) };
             var r1 = new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = Theme.Bg };
@@ -277,6 +279,8 @@ namespace SEBlueprintOrganizer
             buttons.Controls.Add(_ok); buttons.Controls.Add(cancel);
             AcceptButton = _ok; CancelButton = cancel;
 
+            var lower = DialogLayout.Split("updatePbsMerge", s2, s3, _single ? 300 : 330, 90, 120);
+            var body = DialogLayout.Split("updateTop", s1, lower, _single ? 160 : 260, 70, 220);
             Controls.Add(body);
             Controls.Add(top);
             Controls.Add(opts);

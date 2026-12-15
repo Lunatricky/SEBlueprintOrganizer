@@ -24,7 +24,7 @@ namespace SEBlueprintOrganizer
         /// <summary>Pick an existing name or type a new one. OK / Cancel (Esc / ✕ = Cancel). The chosen name is in Tag.</summary>
         internal static Form MergeDialog(string title, string prompt, IList<string> families, string suggested, string okText = "Merge", string fieldLabel = "Family (pick one or type a new name):")
         {
-            var d = new Form();
+            var d = new QuietForm { Name = "MergeDialog" };   // v15: one remembered size for Merge / Add to family / Mark as copies of
             Theme.Dialog(d);
             d.Text = title; d.ClientSize = new Size(520, 190);
             d.Controls.Add(new Label { Text = prompt, Left = 14, Top = 14, Width = 490, Height = 62, ForeColor = Theme.Txt });

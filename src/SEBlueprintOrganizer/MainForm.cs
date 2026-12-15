@@ -38,6 +38,7 @@ namespace SEBlueprintOrganizer
         public MainForm(AppSettings s)
         {
             S = s; P = new Pusher(s);
+            DialogLayout.Settings = s;   // v15
             Text = "SE Blueprint Organizer - push and watch window";
             ClientSize = new Size(1180, 760);
             MinimumSize = new Size(900, 560);

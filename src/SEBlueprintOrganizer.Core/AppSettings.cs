@@ -47,6 +47,8 @@ namespace SEBlueprintOrganizer.Core
         [DataMember(Order = 21, EmitDefaultValue = false)] public string ScriptsSort;
         /// <summary>v10: Workshop script ids the user removed from the Scripts panel list (Remove from list). Nothing is deleted; Tools > Show hidden Workshop scripts brings them back.</summary>
         [DataMember(Order = 22, EmitDefaultValue = false)] public List<string> HiddenWorkshop;
+        /// <summary>v15: remembered dialog sizes, maximized state and splitter positions per dialog type (a UI preference; see UiRules).</summary>
+        [DataMember(Order = 23, EmitDefaultValue = false)] public List<DialogPlace> DialogPlaces;
 
         public string HistoryRoot
         {

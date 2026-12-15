@@ -76,7 +76,7 @@ namespace SEBlueprintOrganizer
         public static void Dialog(Form f)
         {
             f.BackColor = Bg; f.ForeColor = Txt; f.Font = Ui;
-            f.FormBorderStyle = FormBorderStyle.FixedDialog; f.MaximizeBox = false; f.MinimizeBox = false;
+            DialogLayout.Resizable(f);   // v15: every dialog is resizable (sizable border, maximize box); the few fixed ones call DialogLayout.Fixed
             f.StartPosition = FormStartPosition.CenterParent; f.ShowInTaskbar = false;
         }
     }

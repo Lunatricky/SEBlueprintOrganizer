@@ -1326,6 +1326,75 @@ if ($nauOk) {
   $d.Close(); $d.Dispose(); Pump 300
 } else { Write-Host '  (no FS PB in the Bushy copy: v14 checks skipped)' }
 
+# ---- v15: resizable dialogs (maximize, minimum size), dark splitters between stacked tables, remembered size / splitters, capped mouse wheel
+function V15Check($name, [bool]$ok) { if (-not $ok) { throw "v15 check failed: $name" }; Write-Host "ok  $name" }
+$DL = $exe.GetType('SEBlueprintOrganizer.DialogLayout'); $UR = $core.GetType('SEBlueprintOrganizer.Core.UiRules')
+# maximized windows stay off-screen too (Form.MaximizedBounds), so the pass never shows anything on the monitor
+function MaxOff($d) { [System.Windows.Forms.Form].GetProperty('MaximizedBounds', [Reflection.BindingFlags]'NonPublic,Instance').SetValue($d, (New-Object System.Drawing.Rectangle -20000, 100, 2400, 1400), $null) }
+if ($nauOk) {
+  $ud = $udCtor.Invoke(@($f, $nmList, $null)); (NA $ud) | Out-Null; $ud.Show($f); Pump 7000
+  $pbg = FieldRaw $ud '_pbs'; $mg = FieldRaw $ud '_merge'
+  $spTop = $ud.Controls.Find('updateTop', $true)[0]; $spLow = $ud.Controls.Find('updatePbsMerge', $true)[0]
+  V15Check ('Update dialog: sizable border, maximize box, minimum size (' + $ud.MinimumSize + ')') ($ud.FormBorderStyle -eq 'Sizable' -and $ud.MaximizeBox -and -not $ud.MinimumSize.IsEmpty)
+  V15Check ('Update dialog: two dark 8 px splitters between the three tables (' + $spTop.SplitterWidth + ' px)') ($spTop -ne $null -and $spLow -ne $null -and $spTop.SplitterWidth -eq 8 -and $spLow.SplitterWidth -eq 8 -and $spLow.BackColor.ToArgb() -eq $ud.BackColor.ToArgb())
+  $h0p = $pbg.Height; $h0m = $mg.Height; $w0 = $pbg.Width; $size0 = $ud.Size
+  $ud.Size = New-Object System.Drawing.Size(($size0.Width + 200), ($size0.Height + 160)); Pump 600
+  V15Check ('Update dialog: resizing the window grows the tables (PBs ' + $h0p + ' -> ' + $pbg.Height + ', merge ' + $h0m + ' -> ' + $mg.Height + ', width ' + $w0 + ' -> ' + $pbg.Width + ')') ($pbg.Height -gt $h0p -and $mg.Height -gt $h0m -and $pbg.Width -ge $w0 + 150)
+  Shot $ud '130-update-resized'
+  $h1m = $mg.Height
+  MaxOff $ud; $ud.WindowState = 'Maximized'; Pump 900
+  V15Check ('Update dialog: maximized, the tables follow (merge ' + $h1m + ' -> ' + $mg.Height + ')') ($ud.WindowState -eq 'Maximized' -and $mg.Height -gt $h1m)
+  Shot $ud '131-update-maximized'
+  $ud.WindowState = 'Normal'; Pump 600
+  $h2p = $pbg.Height; $h2m = $mg.Height
+  $spLow.SplitterDistance = $spLow.SplitterDistance + 120; Pump 400
+  V15Check ('Update dialog: dragging the splitter gives the PB list the room (PBs ' + $h2p + ' -> ' + $pbg.Height + ', merge ' + $h2m + ' -> ' + $mg.Height + ')') ($pbg.Height -ge $h2p + 100 -and $mg.Height -le $h2m - 100)
+  Shot $ud '132-update-splitter-dragged'
+  # capped wheel: one notch on the merge grid scrolls (visible full rows - 1), never more than the Windows setting
+  $vis = [int]$DL.GetMethod('VisibleFullRows').Invoke($null, [object[]]@($mg)); $lines = [System.Windows.Forms.SystemInformation]::MouseWheelScrollLines
+  $step = [int]$UR.GetMethod('WheelStep').Invoke($null, [object[]]@([int]$vis, [int]$lines))
+  $first0 = [Math]::Max(0, $mg.FirstDisplayedScrollingRowIndex)
+  $onWheel = [System.Windows.Forms.DataGridView].GetMethod('OnMouseWheel', [Reflection.BindingFlags]'NonPublic,Instance')
+  $wa = New-Object System.Windows.Forms.HandledMouseEventArgs([System.Windows.Forms.MouseButtons]::None, 0, 20, 60, -120)
+  $onWheel.Invoke($mg, [object[]]@($wa)); Pump 300
+  $want = [Math]::Min($first0 + $step, [Math]::Max(0, $mg.Rows.Count - $vis))
+  V15Check ('Wheel: one notch on the merge grid moves ' + $step + ' row(s) with ' + $vis + ' fully visible (Windows ' + $lines + ' lines): first row ' + $first0 + ' -> ' + $mg.FirstDisplayedScrollingRowIndex + ', expected ' + $want + ')') ($wa.Handled -and $mg.FirstDisplayedScrollingRowIndex -eq $want -and $step -le [Math]::Max(1, $vis - 1))
+  $spLow.SplitterDistance = 60; Pump 400
+  $vis2 = [int]$DL.GetMethod('VisibleFullRows').Invoke($null, [object[]]@($pbg)); $pf = [Math]::Max(0, $pbg.FirstDisplayedScrollingRowIndex)
+  $wb = New-Object System.Windows.Forms.HandledMouseEventArgs([System.Windows.Forms.MouseButtons]::None, 0, 20, 30, -120); $onWheel.Invoke($pbg, [object[]]@($wb)); Pump 300
+  V15Check ('Wheel: with ' + $vis2 + ' PB row(s) visible a notch moves at most ' + [Math]::Max(1, $vis2 - 1) + ' (first row ' + $pf + ' -> ' + $pbg.FirstDisplayedScrollingRowIndex + ')') ($pbg.FirstDisplayedScrollingRowIndex - $pf -le [Math]::Max(1, $vis2 - 1))
+  Shot $ud '133-update-wheel-small-pb-list'
+  $spLow.SplitterDistance = $h2p + 140; Pump 300
+  $share = $spLow.Share; $shareTop = $spTop.Share; $sizeK = $ud.Size
+  $ud.Close(); $ud.Dispose(); Pump 400
+  $ud = $udCtor.Invoke(@($f, $nmList, $null)); (NA $ud) | Out-Null; $ud.Show($f); Pump 7000
+  $spLow = $ud.Controls.Find('updatePbsMerge', $true)[0]; $spTop = $ud.Controls.Find('updateTop', $true)[0]
+  V15Check ('Update dialog: size and splitters remembered per dialog type (size ' + $sizeK + ' -> ' + $ud.Size + ', splitter ' + $share + ' -> ' + $spLow.Share + ' permille)') ($ud.Size -eq $sizeK -and [Math]::Abs($spLow.Share - $share) -le 15 -and [Math]::Abs($spTop.Share - $shareTop) -le 15)
+  $stored = @($s.DialogPlaces | Where-Object { $_.Key -eq 'UpdateDialog' })
+  V15Check ('Update dialog: the place is in the sandbox settings (' + $stored.Count + ' entry, ' + @($stored[0].Splits).Count + ' splitters)') ($stored.Count -eq 1 -and @($stored[0].Splits).Count -eq 2)
+  $ud.Size = $size0; $ud.Close(); $ud.Dispose(); Pump 300
+  # Find blueprints follows maximize too
+  $fres2 = (SInv $gf.GetMethod('Find') @($nmList, (SInv $gf.GetMethod('ForProject') @($pusher, $s.Find('FS'), $null)), $projects, 0.3))
+  $d = [Activator]::CreateInstance($exe.GetType('SEBlueprintOrganizer.FindGridsDialog'), @($f, $fres2)); (NA $d) | Out-Null; $d.Show($f); Pump 1500
+  $fg = FieldRaw $d '_g'; $fh = $fg.Height; $fw = $fg.Width
+  MaxOff $d; $d.WindowState = 'Maximized'; Pump 800
+  V15Check ('Find blueprints: maximized, its table grows (' + $fw + 'x' + $fh + ' -> ' + $fg.Width + 'x' + $fg.Height + ')') ($d.MaximizeBox -and $fg.Height -gt $fh -and $fg.Width -gt $fw)
+  Shot $d '134-find-blueprints-maximized'
+  $d.WindowState = 'Normal'; $d.Close(); $d.Dispose(); Pump 300
+}
+# Kill confirm with many names: resizable, at most 70 % of the screen high, the text scrolls
+$cdT = $exe.GetType('SEBlueprintOrganizer.ChoiceDialog')
+$kv = $cdT.GetMethod('Action').Invoke($null, [object[]]@('Kill', [System.Windows.Forms.DialogResult]::Yes))
+$acts = [Array]::CreateInstance($kv.GetType(), 1); $acts[0] = $kv
+$names = (1..60 | ForEach-Object { 'Ships/Blueprint ' + $_ }) -join [Environment]::NewLine
+$kd = [Activator]::CreateInstance($cdT, [Reflection.BindingFlags]'NonPublic,Instance', $null, [object[]]@('Kill', ('Kill 60 blueprints?' + [Environment]::NewLine + [Environment]::NewLine + $names), $true, $acts), $null)
+(NA $kd) | Out-Null; $kd.Show($f); Pump 800
+$area = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+$ta = @($kd.Controls | Where-Object { $_ -is [System.Windows.Forms.Panel] -and $_.AutoScroll }) | Select-Object -First 1
+V15Check ('Kill confirm: resizable, fits the screen (' + $kd.Height + ' of ' + $area.Height + ' px), the names scroll') ($kd.FormBorderStyle -eq 'Sizable' -and $kd.MaximizeBox -and $kd.Height -le $area.Height * 0.8 -and $ta -ne $null -and $ta.VerticalScroll.Visible)
+Shot $kd '135-kill-confirm-long'
+$kd.Close(); $kd.Dispose(); Pump 300
+
 Call $f 'ShowTab' @('lib'); Pump 500
 Write-Host ("shots in $Out")
 $f.Close(); Pump 500
