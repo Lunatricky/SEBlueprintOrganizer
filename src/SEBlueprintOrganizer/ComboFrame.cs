@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
@@ -70,9 +71,49 @@ namespace SEBlueprintOrganizer
                 }
                 parent.Controls.Add(frame);
                 if (index >= 0) parent.Controls.SetChildIndex(frame, index);
+                // v13: in a parent with absolute positions a sibling added earlier sits in front of the frame; one that reaches into the frame's
+                // 1 px border (a label above the combo is 23 px tall by default) paints over the top line and repaints over it when the list drops
+                // down (flicker). The frame goes to the front; flow / table layouts never overlap, and their order is their layout, so they keep it.
+                if (dock == DockStyle.None && !(parent is FlowLayoutPanel) && !(parent is TableLayoutPanel)) frame.BringToFront();
             }
             return frame;
         }
+
+        /// <summary>
+        /// v13: what is wrong with the editable combos under <paramref name="root"/>: one that can be typed in (DropDown) without a frame, or a frame
+        /// with a visible sibling in front of it that overlaps it (that sibling paints over the border). Reads the control tree only: no window handle
+        /// is created and nothing is shown.
+        /// </summary>
+        public static List<string> Problems(Control root)
+        {
+            var res = new List<string>();
+            Walk(root, res);
+            return res;
+        }
+
+        static void Walk(Control parent, List<string> res)
+        {
+            foreach (Control c in parent.Controls)
+            {
+                var cb = c as ComboBox;
+                if (cb != null && cb.DropDownStyle == ComboBoxStyle.DropDown && !(cb.Parent is ComboFrame))
+                    res.Add("editable combo '" + Name(cb) + "' has no ComboFrame (its top border can be covered and flickers)");
+                var fr = c as ComboFrame;
+                if (fr != null && fr.Dock == DockStyle.None && !(parent is FlowLayoutPanel) && !(parent is TableLayoutPanel))
+                {
+                    var mine = parent.Controls.GetChildIndex(fr);
+                    foreach (Control s in parent.Controls)
+                    {
+                        if (ReferenceEquals(s, fr) || !s.Visible || parent.Controls.GetChildIndex(s) > mine) continue;   // lower index = in front
+                        if (s.Bounds.IntersectsWith(fr.Bounds))
+                            res.Add("'" + (string.IsNullOrEmpty(s.Text) ? s.GetType().Name : s.Text) + "' (" + s.Bounds + ") is in front of the frame of combo '" + Name(fr.Combo) + "' (" + fr.Bounds + ") and covers its border");
+                    }
+                }
+                if (!(c is ComboBox)) Walk(c, res);
+            }
+        }
+
+        static string Name(ComboBox cb) { return !string.IsNullOrEmpty(cb.AccessibleName) ? cb.AccessibleName : !string.IsNullOrEmpty(cb.Name) ? cb.Name : "(unnamed)"; }
 
         protected override CreateParams CreateParams
         {

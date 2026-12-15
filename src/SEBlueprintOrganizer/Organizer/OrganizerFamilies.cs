@@ -28,7 +28,7 @@ namespace SEBlueprintOrganizer
             Theme.Dialog(d);
             d.Text = title; d.ClientSize = new Size(520, 190);
             d.Controls.Add(new Label { Text = prompt, Left = 14, Top = 14, Width = 490, Height = 62, ForeColor = Theme.Txt });
-            d.Controls.Add(new Label { Text = fieldLabel, Left = 14, Top = 82, Width = 400, ForeColor = Theme.Dim });
+            d.Controls.Add(new Label { Text = fieldLabel, Left = 14, Top = 82, Width = 400, Height = 20, ForeColor = Theme.Dim });   // v13: ends above the combo's frame (82..102; the frame starts at 103)
             var cb = new ComboBox { Left = 14, Top = 104, Width = 490, DropDownStyle = ComboBoxStyle.DropDown, BackColor = Theme.Panel, ForeColor = Theme.Txt, FlatStyle = FlatStyle.Flat, MaxDropDownItems = 14 };
             cb.AccessibleName = "Family";
             cb.Items.AddRange(families.Cast<object>().ToArray());

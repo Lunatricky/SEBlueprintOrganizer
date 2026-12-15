@@ -694,6 +694,19 @@ Check "v12 dialogs: 'Clean up first?' has Cancel next to Clean up first and Cont
 $srcDir = Join-Path $PSScriptRoot '..\src\SEBlueprintOrganizer'
 if (Test-Path $srcDir) {
   $choiceMb = @(Get-ChildItem $srcDir -Recurse -Filter *.cs | Select-String -Pattern 'MessageBoxButtons\.(YesNo|OKCancel|YesNoCancel|RetryCancel|AbortRetryIgnore)')
+  # v13: every ComboBox that can be typed in (not DropDownList) is wrapped in a ComboFrame in the same file, so a new dialog cannot miss it
+  $unframed = @()
+  foreach ($cs in Get-ChildItem $srcDir -Recurse -Filter *.cs) {
+    $txt = [IO.File]::ReadAllText($cs.FullName)
+    foreach ($mm in [regex]::Matches($txt, '(?:var\s+)?(\w+)\s*=\s*new\s+ComboBox\s*(\{[^}]*\}|\(\s*\))')) {
+      if ($mm.Groups[2].Value -match 'ComboBoxStyle\.DropDownList') { continue }
+      $nm = $mm.Groups[1].Value
+      if ($txt -notmatch ('ComboFrame\.Wrap\(\s*' + [regex]::Escape($nm) + '\s*\)')) { $unframed += $cs.Name + ': ' + $nm }
+    }
+  }
+  Check "v13 combos: every editable ComboBox in the source is wrapped in a ComboFrame" ($unframed.Count -eq 0) ($unframed -join ', ')
+  $r = Run @('combo-audit')
+  Check "v13 combos: combo-audit (no window handles): editable combos framed, nothing in front of a frame covers its border" ($r.Code -eq 0 -and $r.Out -match '0 without a clear border frame' -and $r.Out -match 'no window handle created') $r.Out
   Check "v12 dialogs: no Yes/No, OK/Cancel or Yes/No/Cancel message boxes left (all use ChoiceDialog)" ($choiceMb.Count -eq 0) (($choiceMb | ForEach-Object { $_.Path + ':' + $_.LineNumber }) -join ', ')
 }
 

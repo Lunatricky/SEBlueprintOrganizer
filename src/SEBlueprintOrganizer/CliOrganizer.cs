@@ -77,6 +77,7 @@ SE Blueprint Organizer (library under BlueprintsDir, any folder depth; snapshots
                 case "compare": return CompareCmd(p, a);
                 case "thumb": return ThumbCmd(p, a);
                 case "dialog-audit": return DialogAudit.Run(p.S);
+                case "combo-audit": return DialogAudit.ComboAudit();   // v13: handle-free; editable combos framed, nothing covers a frame
                 case "b5": return B5Cmd(p, a);
                 case "workshop": return WorkshopCmd(p, a);
                 case "find-grids":

@@ -160,19 +160,50 @@ namespace SEBlueprintOrganizer
             var bad = 0; var n = 0;
             Action<string, Control> check = (name, root) =>
             {
-                foreach (var cb in Combos(root))
-                {
-                    if (cb.DropDownStyle != ComboBoxStyle.DropDown) continue;
-                    n++;
-                    var ok = cb.Parent is ComboFrame;
-                    if (!ok) bad++;
-                    Console.WriteLine((ok ? "ok    " : "FAIL  ") + "combo border " + name + ": editable combo '" + (cb.AccessibleName ?? cb.Name ?? "") + "'" + (ok ? " is in a border frame" : " has no border frame (top border can be covered)"));
-                }
+                n += Combos(root).Count(cb => cb.DropDownStyle == ComboBoxStyle.DropDown);
+                var probs = ComboFrame.Problems(root);
+                bad += probs.Count;
+                foreach (var pr in probs) Console.WriteLine("FAIL  combo border " + name + ": " + pr);
+                if (probs.Count == 0) Console.WriteLine("ok    combo border " + name);
             };
-            var md = OrganizerForm.MergeDialog("Merge into family", "x", new List<string> { "A" }, "A");
-            check("Merge into family", md); md.Dispose();
-            Console.WriteLine(n + " editable combos checked, " + bad + " without a border frame");
+            foreach (var kv in ComboDialogs())
+                using (var d = kv.Value()) check(kv.Key, d);
+            Console.WriteLine(n + " editable combos checked, " + bad + " without a clear border frame");
             return bad;
+        }
+
+        /// <summary>v13: the dialogs with an editable combo, built with dummy data (never shown).</summary>
+        static List<KeyValuePair<string, Func<Form>>> ComboDialogs()
+        {
+            var names = new List<string> { "Warthog", "Warthog II" };
+            var e = new BpEntry { Name = "Sample", Path = Path.Combine(Path.GetTempPath(), "bpo-combo-audit", "Sample"), RelPath = "Ships/Sample" };
+            return new List<KeyValuePair<string, Func<Form>>>
+            {
+                new KeyValuePair<string, Func<Form>>("Mark as copies of", () => OrganizerForm.MergeDialog("Mark as copies of", "x", names, "Warthog", "Mark as copies", "Copies group (pick one or type a new name):")),
+                new KeyValuePair<string, Func<Form>>("Add to family", () => OrganizerForm.MergeDialog("Add to family", "x", names, "Warthog", "Add to family")),
+                new KeyValuePair<string, Func<Form>>("Merge (default texts)", () => OrganizerForm.MergeDialog("Merge into family", "x", names, "Warthog")),
+                new KeyValuePair<string, Func<Form>>("Move (MoveDialog)", () => new MoveDialog(e, new List<string> { "Ships" })),
+            };
+        }
+
+        /// <summary>
+        /// v13: <c>bpo combo-audit</c>: the combo border check alone, without dialog-audit's head-row check. Builds the dialogs but never creates a
+        /// window handle (checked) and never shows anything, so it is safe while someone is working at the PC. 0 = every editable combo is framed
+        /// and nothing covers a frame.
+        /// </summary>
+        public static int ComboAudit()
+        {
+            var handles = 0;
+            foreach (var kv in ComboDialogs())
+                using (var d = kv.Value()) if (d.IsHandleCreated || Descendants(d).Any(c => c.IsHandleCreated)) { handles++; Console.WriteLine("FAIL  " + kv.Key + ": a window handle was created while building it"); }
+            var bad = ComboBorderCheck();
+            Console.WriteLine(handles == 0 ? "no window handle created" : handles + " dialogs created a window handle");
+            return bad == 0 && handles == 0 ? 0 : 1;
+        }
+
+        static IEnumerable<Control> Descendants(Control root)
+        {
+            foreach (Control c in root.Controls) { yield return c; foreach (var x in Descendants(c)) yield return x; }
         }
 
         static IEnumerable<ComboBox> Combos(Control root)
