@@ -19,7 +19,7 @@ namespace SEBlueprintOrganizer
         public readonly ComboBox Combo;
         public Color BorderColor = Theme.BtnLine;
 
-        const int WM_NCCALCSIZE = 0x83, WM_NCPAINT = 0x85;
+        const int WM_NCCALCSIZE = 0x83, WM_NCPAINT = 0x85, WM_PRINT = 0x317, PRF_NONCLIENT = 0x4;
         const int WS_CLIPCHILDREN = 0x02000000;
 
         [StructLayout(LayoutKind.Sequential)]
@@ -137,6 +137,11 @@ namespace SEBlueprintOrganizer
             }
             base.WndProc(ref m);
             if (m.Msg == WM_NCPAINT) PaintBorder();
+            // v13: printed captures (DrawToBitmap, the GUI-shot pass) get the border too; Windows only prints the standard non-client area
+            if (m.Msg == WM_PRINT && m.WParam != IntPtr.Zero && (m.LParam.ToInt64() & PRF_NONCLIENT) != 0)
+                using (var g = Graphics.FromHdc(m.WParam))
+                using (var p = new Pen(BorderColor))
+                    g.DrawRectangle(p, 0, 0, Width - 1, Height - 1);
         }
 
         void PaintBorder()

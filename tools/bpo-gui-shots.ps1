@@ -698,7 +698,7 @@ $ms = $libGrid.ContextMenuStrip
 $ce = New-Object System.ComponentModel.CancelEventArgs; $arr = New-Object 'object[]' 1; $arr[0] = $ce.psobject.BaseObject
 $ms.GetType().GetMethod('OnOpening', $BF).Invoke($ms, $arr) | Out-Null
 function MenuItem($text) { foreach ($it in $ms.Items) { if ($it.Text -like $text) { return $it } }; $null }
-V10Check 'item 3: menu with several selected: Update / Snapshot / Delete name the count' ((MenuItem 'Update scripts*selected)') -ne $null -and (MenuItem 'Snapshot now (*selected)') -ne $null -and (MenuItem 'Delete (snapshot first)*selected)') -ne $null)
+V10Check 'item 3: menu with several selected: Update / Snapshot / Delete name the count' ((MenuItem 'Update scripts*selected)') -ne $null -and (MenuItem 'Snapshot now (*selected)') -ne $null -and (MenuItem ('Kill' + [char]0x2026 + '*selected)')) -ne $null)
 V10Check 'item 3: single-blueprint actions are hidden' (-not (MenuItem 'Open details').Available -and -not (MenuItem 'Move to folder*').Available -and -not (MenuItem 'Assign script*').Available)
 $libGrid.CurrentCell = $libGrid.Rows[$idx[1]].Cells['name']; $libGrid.ClearSelection(); $libGrid.Rows[$idx[0]].Selected = $true; $libGrid.Rows[$idx[1]].Selected = $true; Pump 300
 $ms.GetType().GetMethod('OnOpening', $BF).Invoke($ms, $arr) | Out-Null
@@ -819,7 +819,7 @@ $olderBtn = FindButton $dupPanel 'Also select older versions'
 V11Check 'C2: the button "Also select older versions" exists and is enabled' ($olderBtn -ne $null -and $olderBtn.Enabled)
 V11Check 'C2: Duplicates head: gap >= 12 px with the extra button' ((GapPx $olderBtn $dg) -ge 12)
 $olderBtn.PerformClick(); Pump 500
-$tk = FieldRaw $f '_dupTicked'
+$tk = FieldRaw $f '_dupTicked'; Write-Host ("  group rows: " + (@($wg.Rows | % { $_.E.Name + $(if ($_.CanSelect) { '[sel]' } else { '' }) }) -join ', '))
 V11Check ('C2: Also select older versions adds every older version (' + $copyN + ' + ' + $oldRows.Count + ')') ($tk.Count -eq $copyN + $oldRows.Count)
 $protectedSel = $false; foreach ($fm in $fams) { foreach ($r in $fm.Rows) { if (($r.Kind.ToString() -eq 'Baseline' -or $r.E.Path -eq $fm.Newest.Path -or $r.E.Canonical) -and $tk.Contains($r.E.Path)) { $protectedSel = $true } } }
 V11Check 'C2: never the baseline, the family newest or a canonical version' (-not $protectedSel)
@@ -851,8 +851,9 @@ V11Check 'C1: Space again clears them' ((FieldRaw $f '_dupTicked').Count -eq 0)
 $handled = CtrlA $dg; Pump 400
 V11Check 'C1: Ctrl+A highlights every row' ($handled -and $dg.SelectedRows.Count -eq $dg.Rows.Count)
 $hiAll = Call $f 'DupHighlighted' @($true)
-$selectable = 0; foreach ($fm in $fams) { foreach ($r in $fm.Rows) { if ($r.CanSelect) { $selectable++ } } }
-V11Check 'C1: Ctrl+A then stands for every duplicate and older version, never a baseline' ($hiAll.Count -eq $selectable)
+$selectable = 0; foreach ($fm in $fams) { foreach ($r in $fm.Rows) { if ($r.CanSelect) { $selectable++ } } }; $selSet = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase); foreach ($fm in $fams) { foreach ($r in $fm.Rows) { if ($r.CanSelect) { $selSet.Add($r.E.Path) | Out-Null } } }; foreach ($pp in $core.GetType('SEBlueprintOrganizer.Core.PossibleCopies').GetMethod('AllSelectable').Invoke($null, @(, (FieldRaw $f '_possible')))) { $selSet.Add($pp) | Out-Null }; $selectable = $selSet.Count   # a blueprint can be a duplicate row and a possible copy: counted once   # v13: plus the selectable Possible copies rows
+Write-Host ("  highlighted " + $hiAll.Count + ", selectable " + $selectable + ", possible groups " + @(FieldRaw $f '_possible').Count)
+V11Check 'C1: Ctrl+A then stands for every duplicate, older version and selectable possible copy, never a baseline' ($hiAll.Count -eq $selectable)
 $dg.ClearSelection(); $dg.CurrentCell = $dg.Rows[$sel3[0]].Cells['name']; Pump 200
 # a click on a check box still toggles that one row only
 GridClick $dg $tc $sel3[1] 10; Pump 300
@@ -1031,7 +1032,7 @@ while (-not $ab.Available -and ([DateTime]::Now - $t0).TotalSeconds -lt 10) { Pu
 V12Check 'v12b: the Abort button is shown while the batch delete runs' ($ab.Available)
 Pump 1500
 $status = (Get $f '_status').psobject.BaseObject
-V12Check ('v12b: the status shows the progress "Deleting n of m" (' + $status.Text + ')') ($status.Text -match 'Deleting \d of \d')
+V12Check ('v12b/v13: the status shows the progress "Killing n of m" (' + $status.Text + ')') ($status.Text -match 'Killing \d of \d')
 Shot $f '98-abort-button-mid-batch-delete'
 $ab.PerformClick(); Pump 300
 V12Check 'v12b: after Abort the button says it is stopping' ($ab.Text -like 'Stopping*')
@@ -1077,6 +1078,127 @@ $acts2.SetValue((New-Object $pairT ('Replace', [System.Windows.Forms.DialogResul
 $acts2.SetValue((New-Object $pairT ('Leave those PBs out', [System.Windows.Forms.DialogResult]::No)), 1)
 $cd2 = $mk.Invoke(@('Replace tags?', 'Some PBs carry another project''s tag.', $false, $acts2))
 ShotDialog $cd2 '101-choice-dialog-three-choices' @('Cancel', 'Replace', 'Leave those PBs out')
+
+# ============ v13: copies / possible copies rows, Add to column, Add to family and Mark as copies dialogs (border), Kill confirm, recycle bin in History, head-row gaps ============
+function V13Check($name, [bool]$ok) { if (-not $ok) { throw "v13 check failed: $name" }; Write-Host "ok  $name" }
+function NewEntryList { , [Activator]::CreateInstance([Collections.Generic.List[object]].GetGenericTypeDefinition().MakeGenericType($core.GetType('SEBlueprintOrganizer.Core.BpEntry'))) }
+$tpl = [IO.File]::ReadAllText((Join-Path $sbLocal 'Near\Rover\bp.sbc'))
+$k = 0
+foreach ($nm in 'Warthog', 'Warthog II', 'Warthog III', 'Warthog IV') {
+  $k++
+  $dir = Join-Path $sbLocal "Possible\$nm"; New-Item -ItemType Directory -Force $dir | Out-Null
+  $x = [regex]::Replace($tpl, '<EntityId>(\d+)</EntityId>', { param($m) '<EntityId>' + ([long]$m.Groups[1].Value + 900000 * $k) + '</EntityId>' })
+  $x = [regex]::Replace($x, '<Min x="(\d+)"', { param($m) '<Min x="' + ([int]$m.Groups[1].Value + 100 * $k) + '"' })
+  [IO.File]::WriteAllText("$dir\bp.sbc", $x, (New-Object Text.UTF8Encoding $false)); Start-Sleep -Milliseconds 60
+}
+[IO.File]::WriteAllText((Join-Path $sbLocal 'Possible\Warthog\bpo-notes.json'), '{"userFamily":"Warthog line"}', (New-Object Text.UTF8Encoding $false))
+Call $f 'RefreshIndex' @(); Pump 5000
+Call $f 'ShowTab' @('dup'); Pump 800
+$t0 = [DateTime]::Now; while (@(FieldRaw $f '_possible').Count -eq 0 -and ([DateTime]::Now - $t0).TotalSeconds -lt 30) { Pump 300 }
+$poss = FieldRaw $f '_possible'
+$wg = $null; foreach ($g in $poss) { foreach ($r in $g.Rows) { if ($r.E.Name -eq 'Warthog IV') { $wg = $g } } }
+V13Check ('possible copies: the Warthog group is listed (' + @($poss).Count + ' groups)') ($wg -ne $null)
+$dg = Get $f '_dupGrid'
+V13Check 'Duplicates: the check box column is headed "Select"' ($dg.Columns['tick'].HeaderText -eq 'Select')
+V13Check 'Duplicates: the "Add to" column sits just before Why' ($dg.Columns['addto'] -ne $null -and $dg.Columns['addto'].DisplayIndex -lt $dg.Columns['why'].DisplayIndex -and $dg.Columns['addto'].DisplayIndex -gt $dg.Columns['dup'].DisplayIndex)
+$hdr = -1; $rowsW = @{}
+for ($i = 0; $i -lt $dg.Rows.Count; $i++) { $t = $dg.Rows[$i].Tag; if ($t -eq $null) { continue }; $tn = $t.GetType().Name
+  if ($tn -eq 'SuggestGroup' -and [object]::ReferenceEquals($t.G, $wg)) { $hdr = $i }
+  if ($tn -eq 'SuggestRow' -and $t.E.Name -like 'Warthog*' -and $hdr -ge 0) { $rowsW[$t.E.Name] = $i } }
+V13Check ('possible copies: header row and 4 rows in the grid (' + $rowsW.Count + ')') ($hdr -ge 0 -and $rowsW.Count -eq 4)
+$cIV = $dg.Rows[$rowsW['Warthog IV']].Tag.R; $cW = $dg.Rows[$rowsW['Warthog']].Tag.R; $cII = $dg.Rows[$rowsW['Warthog II']].Tag.R
+V13Check 'possible copies: the newest full blueprint (Warthog IV) and the family member (Warthog) cannot be selected; the others can' (-not $cIV.CanSelect -and -not $cW.CanSelect -and $cII.CanSelect -and $dg.Rows[$rowsW['Warthog III']].Tag.R.CanSelect)
+$cell = $dg.Rows[$rowsW['Warthog II']].Cells['addto']
+V13Check ('Add to: a dropdown cell whose default is the best family (' + $cell.Value + ')') ($cell -is [System.Windows.Forms.DataGridViewComboBoxCell] -and [string]$cell.Value -like 'Warthog line * %')
+$dg.FirstDisplayedScrollingRowIndex = $hdr; Pump 300
+$bmA = New-Object System.Drawing.Bitmap $dg.Width, $dg.Height; $dg.DrawToBitmap($bmA, (New-Object System.Drawing.Rectangle 0, 0, $dg.Width, $dg.Height))
+$rcA = $dg.GetCellDisplayRectangle($cell.ColumnIndex, $cell.RowIndex, $false); $light = 0
+foreach ($dx in 3, 6, 13, 15) { foreach ($dy in 4, 15) { $px = $bmA.GetPixel($rcA.Right - 18 + $dx, $rcA.Top + $dy); if ($px.GetBrightness() -gt 0.6) { $light++ } } }; $bmA.Dispose()
+V13Check ('Add to: the drop-down button is dark on the dark theme (' + $light + ' light points)') ($rcA.Width -gt 0 -and $light -eq 0)
+V13Check 'Add to: New family... and Keep separate are offered' (@($cell.Items) -contains ('New family' + [char]0x2026) -and @($cell.Items) -contains 'Keep separate')
+$dg.FirstDisplayedScrollingRowIndex = $hdr; Pump 300
+(FieldRaw $f '_dupTicked').Clear(); Call $f 'RefreshDupTicks' @()
+$hr = $dg.GetCellDisplayRectangle($dg.Columns['tick'].Index, $hdr, $false)
+$hit = $dg.HitTest($hr.X + 10, $hr.Y + 5); Write-Host ("  header row " + $hdr + ", hit row " + $hit.RowIndex + " col " + $hit.ColumnIndex + ", rect " + $hr)
+$meH = New-Object System.Windows.Forms.MouseEventArgs ([System.Windows.Forms.MouseButtons]::Left), 1, 10, 5, 0; $eaH = New-Object System.Windows.Forms.DataGridViewCellMouseEventArgs $dg.Columns['tick'].Index, $hdr, 10, 5, $meH; $arrH = New-Object 'object[]' 1; $arrH[0] = $eaH.psobject.BaseObject; [System.Windows.Forms.DataGridView].GetMethod('OnCellMouseClick', $BF).Invoke($dg.psobject.BaseObject, $arrH) | Out-Null; Pump 400   # the header row's box, by row index
+$tk = FieldRaw $f '_dupTicked'; Write-Host ("  group rows: " + (@($wg.Rows | % { $_.E.Name + $(if ($_.CanSelect) { '[sel]' } else { '' }) }) -join ', '))
+V13Check ('group header box: selects the selectable rows only (' + $tk.Count + ')') ($tk.Count -eq @($wg.Selectable).Count -and $tk.Count -ge 2 -and $tk.Contains($cII.E.Path) -and -not $tk.Contains($cIV.E.Path) -and -not $tk.Contains($cW.E.Path))
+V13Check 'group header box: shows all selected' ([string]$dg.Rows[$hdr].Cells['tick'].Value -eq 'Checked')
+$dupPanel = Get $f '_dupPanel'
+$kill = FindButtonStarts $dupPanel 'Kill selected'
+V13Check ('the Kill button counts them (' + $kill.Text + ')') ($kill -ne $null -and $kill.Text -like ('*(' + $tk.Count + ')*'))
+Shot $f '110-possible-copies-rows-selected'
+$tk.Clear(); Call $f 'RefreshDupTicks' @()
+$pa = FindButton $dupPanel 'Select all possible copies'
+$pa.PerformClick(); Pump 300
+$expect = $core.GetType('SEBlueprintOrganizer.Core.PossibleCopies').GetMethod('AllSelectable').Invoke($null, @(, $poss)).Count
+V13Check ("Select all possible copies selects every selectable row ($expect)") ((FieldRaw $f '_dupTicked').Count -eq $expect -and $expect -ge 2 -and -not (FieldRaw $f '_dupTicked').Contains($cIV.E.Path))
+Shot $f '111-select-all-possible-copies'
+(FieldRaw $f '_dupTicked').Clear(); Call $f 'RefreshDupTicks' @()
+$dg.CurrentCell = $cell; Pump 100
+$began = $dg.BeginEdit($true); Pump 300
+$ec = $dg.EditingControl
+V13Check 'Add to: the cell opens a dark dropdown editor (a list, nothing to type in)' ($began -and $ec -is [System.Windows.Forms.ComboBox] -and $ec.DropDownStyle -eq 'DropDownList' -and $ec.BackColor.ToArgb() -ne [System.Drawing.Color]::White.ToArgb())
+Shot $f '112-add-to-dropdown-editing'
+$dg.EndEdit() | Out-Null; $dg.CurrentCell = $dg.Rows[$hdr].Cells['name']; Pump 200
+$frameT = $exe.GetType('SEBlueprintOrganizer.ComboFrame'); $themeT = $exe.GetType('SEBlueprintOrganizer.Theme')
+$lineMember = $themeT.GetMember('BtnLine', $BF)[0]; $line = if ($lineMember -is [Reflection.FieldInfo]) { $lineMember.GetValue($null) } else { $lineMember.GetValue($null, $null) }
+$names = New-Object 'System.Collections.Generic.List[string]'; $names.Add('Warthog line'); $names.Add('Pike line')
+$wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+function ScreenShot($d, $name) { $b = New-Object System.Drawing.Bitmap $d.Width, $d.Height; $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($d.Location, [System.Drawing.Point]::Empty, $d.Size); $g.Dispose(); $b.Save((Join-Path $Out "$name.png")); Write-Host "shot $name"; return $b }
+function BorderHits($b, $fx, $y) { $n = 0; foreach ($xx in 40, 120, 240, 360) { $px = $b.GetPixel($fx + $xx, $y); if ([Math]::Abs($px.R - $line.R) -lt 24 -and [Math]::Abs($px.G - $line.G) -lt 24 -and [Math]::Abs($px.B - $line.B) -lt 24) { $n++ } }; $n }
+function ComboDialogShot($title, $ok, $field, $name) {
+  $ma = New-Object 'object[]' 6; $ma[0] = [string]$title; $ma[1] = 'Add 2 blueprints to one family: related but different builds you want to keep.'; $ma[2] = $names.psobject.BaseObject; $ma[3] = 'Warthog'; $ma[4] = [string]$ok; $ma[5] = [string]$field
+  $md = $ft.GetMethod('MergeDialog', $BF).Invoke($null, $ma)
+  $probs = $frameT.GetMethod('Problems').Invoke($null, @($md))
+  V13Check ("$title dialog: the editable combo is framed and nothing covers the frame" + $(if ($probs.Count) { ' (' + ($probs -join '; ') + ')' } else { '' })) ($probs.Count -eq 0)
+  (NA $md) | Out-Null   # off-screen; DrawToBitmap prints the frame border (ComboFrame handles WM_PRINT)
+  $md.Show(); Pump 700
+  $fr = $null; foreach ($c in $md.Controls) { if ($c.GetType().Name -eq 'ComboFrame') { $fr = $c } }
+  $top = $fr.PointToScreen([System.Drawing.Point]::Empty)
+  $fx = $top.X - $md.Location.X; $y = $top.Y - $md.Location.Y - 1   # the border row is 1 px above the frame's client area
+  Shot $md $name | Out-Null; $b = New-Object System.Drawing.Bitmap $md.Width, $md.Height; $md.DrawToBitmap($b, (New-Object System.Drawing.Rectangle 0, 0, $md.Width, $md.Height)); $fx = $top.X - $md.PointToScreen([System.Drawing.Point]::Empty).X + ($md.Width - $md.ClientSize.Width) / 2; $y = $top.Y - $md.PointToScreen([System.Drawing.Point]::Empty).Y + ($md.Height - $md.ClientSize.Height - ($md.Width - $md.ClientSize.Width) / 2) - 1; $hits = BorderHits $b $fx $y; $b.Dispose()
+  V13Check ("$title dialog: the combo's top border is drawn across its width ($hits of 4 points)") ($hits -eq 4)
+  $md.Close(); $md.Dispose(); Pump 200
+}
+ComboDialogShot 'Add to family' 'Add to family' 'Family (pick one or type a new name):' '113-add-to-family-dialog'
+ComboDialogShot 'Mark as copies of' 'Mark as copies' 'Copies group (pick one or type a new name):' '114-mark-as-copies-dialog'
+$oldNp = [Environment]::GetEnvironmentVariable('BPO_NO_PROMPT'); [Environment]::SetEnvironmentVariable('BPO_NO_PROMPT', $null)
+$script:killText = $null
+$tm = New-Object System.Windows.Forms.Timer; $tm.Interval = 300
+$tm.add_Tick({ foreach ($of in @([System.Windows.Forms.Application]::OpenForms)) { if ($of.GetType().Name -eq 'ChoiceDialog') { $tm.Stop(); $of.Location = New-Object System.Drawing.Point -20000, 100; [System.Windows.Forms.Application]::DoEvents()
+  $script:killText = (@(ButtonsOf $of | % { $_.Text }) -join '|') + '##' + ((@($of.Controls | ? { $_ -is [System.Windows.Forms.Label] }) | % { $_.Text }) -join ' ')
+  Shot $of '115-kill-confirm' | Out-Null
+  (ButtonsOf $of | ? { $_.Text -eq 'Cancel' } | Select -First 1).PerformClick() } } })
+$kl = NewEntryList
+foreach ($e in (Get $f 'Entries')) { if ($e.Name -eq 'Warthog III') { $kl.Add($e.psobject.BaseObject) } }
+$tm.Start(); Call $f 'DeleteBlueprints' @(, $kl); $tm.Stop(); Pump 500
+$kt = [string]$script:killText
+V13Check ("Kill confirm: the button says Kill and the text says the files are deleted (" + (($kt -replace '\s+', ' ') + '').Substring(0, [Math]::Min(170, $kt.Length)) + ")") ($kt -match '(^|\|)Kill(\||#)' -and $kt -match "Kill 1 blueprint\? They'll be deleted" -and $kt -match 'recycle bin')
+V13Check 'Kill confirm: Cancel kills nothing' (Test-Path (Join-Path $sbLocal 'Possible\Warthog III\bp.sbc'))
+[Environment]::SetEnvironmentVariable('BPO_NO_PROMPT', '1')
+Call $f 'DeleteBlueprints' @(, $kl); $t0 = [DateTime]::Now
+while ((Test-Path (Join-Path $sbLocal 'Possible\Warthog III')) -and ([DateTime]::Now - $t0).TotalSeconds -lt 30) { Pump 300 }
+Pump 1500; foreach ($of in @([System.Windows.Forms.Application]::OpenForms)) { if ($of.GetType().Name -eq 'BatchSummaryDialog') { $of.Close() } }
+[Environment]::SetEnvironmentVariable('BPO_NO_PROMPT', $oldNp)
+V13Check 'Kill: the sandbox blueprint is gone and is in .history\.bin' (-not (Test-Path (Join-Path $sbLocal 'Possible\Warthog III')) -and @(Get-ChildItem (Join-Path (Split-Path $sbLocal) '.history\.bin') -Filter *.json -EA SilentlyContinue).Count -ge 1)
+Call $f 'ShowTab' @('hist'); Pump 2500
+$hc = Get $f '_histFamily'
+$bi = -1; for ($i = 0; $i -lt $hc.Items.Count; $i++) { if ([string]$hc.Items[$i] -like 'Recycle bin (*') { $bi = $i } }
+V13Check ('History: the family list offers "Recycle bin (n)" (' + $(if ($bi -ge 0) { $hc.Items[$bi] } else { 'missing' }) + ')') ($bi -ge 0)
+Shot $f '116-history-all'
+$hc.SelectedIndex = $bi; Pump 2500
+$hg = Get $f '_histGrid'
+$binRows = @($hg.Rows | ? { $_.Tag -ne $null })
+V13Check ('History: the recycle bin view lists only killed blueprints with their purge date (' + $binRows.Count + ' rows)') ($binRows.Count -ge 1 -and @($binRows | ? { -not $_.Tag.InBin }).Count -eq 0 -and @($binRows | ? { [string]$_.Cells['trigger'].Value -like 'Killed (recycle bin, purged after 20*' }).Count -eq $binRows.Count)
+V13Check 'History: Warthog III is in the recycle bin' (@($binRows | ? { [string]$_.Cells['bp'].Value -like '*Warthog III*' }).Count -ge 1)
+Shot $f '117-history-recycle-bin'
+$hc.SelectedIndex = 0; Pump 1500
+$sz = $f.Size; $loc = $f.Location
+$bad = $audit.GetMethod('HeadRowCheck', $BF).Invoke($null, @($f))
+$f.Size = $sz; $f.Location = $loc; Pump 500
+V13Check "head rows (Duplicates, History, Projections; wide and narrow; with filter labels): 8 px gaps, 0 break the rule ($bad)" ($bad -eq 0)
+Call $f 'ShowTab' @('dup'); Pump 1500; Shot $f '118-duplicates-head-row'
 
 Call $f 'ShowTab' @('lib'); Pump 500
 Write-Host ("shots in $Out")

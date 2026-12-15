@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
@@ -261,10 +261,10 @@ namespace SEBlueprintOrganizer
                         e.Blocks.ToString("N0"), r.Overlap >= 0.9995 && ReferenceEquals(e, s.Reps[0]) ? "" : Math.Round(r.Overlap * 100) + " %", e.Changed.ToString("yyyy-MM-dd HH:mm"),
                         r.CanSelect ? "Possible copy" : r.IsNewest ? "Newest (kept)" : e.UserFamily != null ? "In family" : "Kept",
                         r.Why + "  ·  copies group \"" + r.CopiesOf + "\"" + (e.FamilyOverride != null ? " (by hand)" : ""));
-                    var cc = new DataGridViewComboBoxCell { FlatStyle = FlatStyle.Flat, DisplayStyle = DataGridViewComboBoxDisplayStyle.DropDownButton };
+                    var cc = new DataGridViewComboBoxCell { FlatStyle = FlatStyle.Flat, DisplayStyle = DataGridViewComboBoxDisplayStyle.Nothing };   // v13: the grid paints a light system button; CellPainting draws a dark one
                     cc.Items.AddRange(r.Choices.Cast<object>().ToArray());
                     cc.Value = ChoiceOf(r);
-                    cc.Style.BackColor = Theme.Panel; cc.Style.ForeColor = Theme.Txt;
+                    cc.Style.BackColor = Theme.Panel; cc.Style.ForeColor = Theme.Txt; cc.Style.Padding = new Padding(0, 0, 18, 0);
                     cc.ToolTipText = r.Candidates.Count == 0 ? "No family matches yet: New family… makes one with Add to family…; Keep separate takes only this row out of the group." : "Families ranked by block similarity to their best-matching member (then more builds, then newest). Add to family… uses this choice; Keep separate takes only this row out of the group.";
                     row.Cells[addCol] = cc;
                     row.Tag = new SuggestRow { S = s, R = r, E = e, Family = r.CopiesOf, Overlap = r.Overlap };

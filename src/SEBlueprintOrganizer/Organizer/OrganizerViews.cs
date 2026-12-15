@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
@@ -491,6 +491,18 @@ namespace SEBlueprintOrganizer
                 if (srw != null && srw.R != null && srw.R.CanSelect) return;
                 if (r == null && sgp == null && srw == null) return;
                 e.Paint(e.ClipBounds, DataGridViewPaintParts.Background | DataGridViewPaintParts.Border | DataGridViewPaintParts.SelectionBackground);
+                e.Handled = true;
+            };            // v13: the Add to cells draw their own dark drop-down button (the grid's flat button is system-light on the dark theme)
+            _dupGrid.CellPainting += (o, e) =>
+            {
+                if (e.RowIndex < 0 || e.ColumnIndex < 0 || _dupGrid.Columns[e.ColumnIndex].Name != "addto" || !(_dupGrid.Rows[e.RowIndex].Tag is SuggestRow)) return;
+                if (_dupGrid.IsCurrentCellInEditMode && _dupGrid.CurrentCell != null && _dupGrid.CurrentCell.RowIndex == e.RowIndex && _dupGrid.CurrentCell.ColumnIndex == e.ColumnIndex) return;
+                e.Paint(e.ClipBounds, DataGridViewPaintParts.All);
+                var b = new Rectangle(e.CellBounds.Right - 18, e.CellBounds.Top + 2, 16, e.CellBounds.Height - 5);
+                using (var fill = new SolidBrush(Theme.Btn)) e.Graphics.FillRectangle(fill, b);
+                using (var pen = new Pen(Theme.BtnLine)) e.Graphics.DrawRectangle(pen, b);
+                int cx = b.Left + b.Width / 2, cy = b.Top + b.Height / 2;
+                using (var arrow = new SolidBrush(Theme.Txt)) e.Graphics.FillPolygon(arrow, new[] { new Point(cx - 4, cy - 2), new Point(cx + 4, cy - 2), new Point(cx, cy + 2) });
                 e.Handled = true;
             };
             _dupGrid.CellMouseClick += (o, e) =>
