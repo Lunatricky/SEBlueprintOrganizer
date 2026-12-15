@@ -1268,6 +1268,63 @@ if ($pk.Rows.Count -ge 2) {
 }
 $ud.Close(); $ud.Dispose(); Pump 300
 
+
+# ---- v14: Update scripts for untagged PBs (content match), live and projected; nested projections stripped first; projected PBs under their script
+function V14Check($name, [bool]$ok) { if (-not $ok) { throw "v14 check failed: $name" }; Write-Host "ok  $name" }
+# a copy of Bushy: its FS PB untagged ("Flight computer"), a missile bay projecting the whole ship (main grid copy + a missile with the FS
+# program and a nested printer); the main grid copy's FS PB is listed, not selected; the missile's is selected; the nested projection is stripped
+$nauD = "$sbLocal\Ships\Nau mini"; CopyBp "$sbLocal\Ships\Bushy" $nauD; Remove-Item "$nauD\bp.sbcB5" -Force -ErrorAction SilentlyContinue
+$nx = New-Object System.Xml.XmlDocument; $nx.PreserveWhitespace = $true; $nx.Load("$nauD\bp.sbc")
+$xsi = 'http://www.w3.org/2001/XMLSchema-instance'
+$mainG = $nx.SelectSingleNode("//*[local-name()='CubeGrids']/*[local-name()='CubeGrid']"); $gns = $mainG.NamespaceURI
+$mainName = $mainG.SelectSingleNode("*[local-name()='DisplayName']").InnerText
+$fsPb2 = @($nx.SelectNodes("//*[local-name()='MyObjectBuilder_CubeBlock']") | Where-Object { $cn = $_.SelectSingleNode("*[local-name()='CustomName']"); $cn -ne $null -and $cn.InnerText -match '\[FS\]' }) | Select-Object -First 1
+function NEl($n, $text) { $e = $nx.CreateElement($n, $gns); if ($text -ne $null) { $e.InnerText = $text }; $e }
+function PbCopy($name) { $c = $fsPb2.CloneNode($true); $c.SelectSingleNode("*[local-name()='CustomName']").InnerText = $name; $c }
+function ProjGrid($name, $blocks) { $g = NEl 'MyObjectBuilder_CubeGrid'; [void]$g.AppendChild((NEl 'DisplayName' $name)); $cb = NEl 'CubeBlocks'; foreach ($b in $blocks) { [void]$cb.AppendChild($b) }; [void]$g.AppendChild($cb); $g }
+function ProjBlock($name, $x, $grids) { $p = $fsPb2.CloneNode($false); $p.SetAttribute('type', $xsi, 'MyObjectBuilder_Projector'); [void]$p.AppendChild((NEl 'SubtypeName' 'LargeProjector')); $mn = NEl 'Min'; $mn.SetAttribute('x', [string]$x); $mn.SetAttribute('y', '5'); $mn.SetAttribute('z', '0'); [void]$p.AppendChild($mn); [void]$p.AppendChild((NEl 'CustomName' $name)); $pg = NEl 'ProjectedGrids'; foreach ($g in $grids) { [void]$pg.AppendChild($g) }; [void]$p.AppendChild($pg); [void]$p.AppendChild((NEl 'KeepProjection' 'true')); $p }
+$nauOk = $fsPb2 -ne $null
+if ($nauOk) {
+  $fsPb2.SelectSingleNode("*[local-name()='CustomName']").InnerText = 'Flight computer'
+  $inner = ProjBlock 'Inner printer' 91 @((ProjGrid 'Bomblet' @((PbCopy 'Deep PB'))))
+  $bay = ProjBlock 'Missile bay' 93 @((ProjGrid $mainName @((PbCopy 'Flight computer'))), (ProjGrid 'Missile 1' @((PbCopy 'Missile computer'), $inner)))
+  [void]$fsPb2.ParentNode.AppendChild($bay); $nx.Save("$nauD\bp.sbc")
+  $nm = $parse.Invoke($null, @($nauD)); $nm.RelPath = 'Ships/Nau mini'; $nm.Codes = New-Object 'System.Collections.Generic.List[string]'; $nm.Codes.Add('FS')
+  $nmList = [Activator]::CreateInstance(([Collections.Generic.List[object]]).GetGenericTypeDefinition().MakeGenericType($core.GetType('SEBlueprintOrganizer.Core.BpEntry'))); $nmList.Add($nm)
+  $ud = $udCtor.Invoke(@($f, $nmList, $null)); (NA $ud) | Out-Null; $ud.Show($f); Pump 7000
+  $pbg = FieldRaw $ud '_pbs'; $pbNote = FieldRaw $ud '_pbNote'; $udTabs = FieldRaw $ud '_tabs'; $mg = FieldRaw $ud '_merge'
+  $rows = @($pbg.Rows | Where-Object { $_.Tag -ne $null })
+  $desc = ($rows | ForEach-Object { [string]$_.Cells['tick'].Value + ' ' + $_.Cells['pb'].Value + ' / ' + $_.Cells['where'].Value + ' / ' + $_.Cells['match'].Value + ' / ' + $_.Cells['note'].Value }) -join ' | '
+  $live = $rows | Where-Object { $_.Tag.Name -eq 'Flight computer' -and -not $_.Tag.Projected } | Select-Object -First 1
+  $copy = $rows | Where-Object { $_.Tag.Name -eq 'Flight computer' -and $_.Tag.Projected } | Select-Object -First 1
+  $mis = $rows | Where-Object { $_.Tag.Name -eq 'Missile computer' } | Select-Object -First 1
+  V14Check ('Update dialog: the untagged FS PB is listed and selected, with its reason and % (' + $desc + ')') ($live -ne $null -and $live.Cells['tick'].Value -eq $true -and ([string]$live.Cells['match'].Value) -match '(exact|likely|stamp)')
+  V14Check 'Update dialog: the projected missile PB is selected, under FS, "in Projector Missile bay"' ($mis -ne $null -and $mis.Cells['tick'].Value -eq $true -and $mis.Cells['where'].Value -eq 'in Projector Missile bay' -and $mis.Cells['code'].Value -eq 'FS')
+  V14Check 'Update dialog: the copy on the projected main grid is listed, not selected, and says why' ($copy -ne $null -and $copy.Cells['tick'].Value -ne $true -and ([string]$copy.Cells['note'].Value) -match 'main grid')
+  V14Check 'Update dialog: a PB inside the nested projection is not listed' (@($rows | Where-Object { $_.Tag.Name -eq 'Deep PB' }).Count -eq 0)
+  V14Check ('Update dialog: says how many nested projections will be stripped (' + $pbNote.Text + ')') ($pbNote.Text -match 'will strip 1 nested projection')
+  V14Check ('Update dialog: no tab per projector (' + ($udTabs.Titles -join ' | ') + ')') (@($udTabs.Titles | Where-Object { $_ -match 'Projector' }).Count -eq 0)
+  $projRows = @($mg.Rows | Where-Object { $_.Tag -ne $null -and $_.Tag.Projected })
+  if ($udTabs.Visible) { for ($i = 0; $i -lt $udTabs.Titles.Count; $i++) { if ($udTabs.Titles[$i] -match 'in projectors') { $udTabs.SelectedIndex = $i; Pump 400 } }; $projRows = @($mg.Rows | Where-Object { $_.Tag -ne $null -and $_.Tag.Projected }) }
+  V14Check ('Update dialog: the projected PB''s Custom Data rows are under the script, labelled in Projector (' + (@($projRows | ForEach-Object { $_.Cells['block'].Value } | Select-Object -Unique) -join ', ') + ')') ($projRows.Count -gt 0 -and @($projRows | Where-Object { ([string]$_.Cells['block'].Value) -notmatch 'in Projector Missile bay$' }).Count -eq 0)
+  Shot $ud '126-update-projected-pbs'
+  if ($udTabs.Visible) { Shot $ud '127-update-projected-in-script-tab' }
+  $ix = $copy.Index
+  $ud.GetType().GetMethod('TogglePb', $BF).Invoke($ud, [object[]]@([int]$ix)); Pump 7000
+  $copy2 = @($pbg.Rows | Where-Object { $_.Tag -ne $null -and $_.Tag.Name -eq 'Flight computer' -and $_.Tag.Projected }) | Select-Object -First 1
+  $edits = FieldRaw $ud 'Edits'
+  V14Check ('Update dialog: selecting the main grid copy keeps it selected after the preview is read again (' + $copy2.Cells['note'].Value + ')') ($copy2 -ne $null -and $copy2.Cells['tick'].Value -eq $true -and ([string]$copy2.Cells['note'].Value) -match 'selected by you' -and $edits.HasPbPicks($nauD))
+  Shot $ud '128-update-pb-selected-by-you'
+  $ud.Close(); $ud.Dispose(); Pump 300
+  # Find blueprints: Tag selected only (local projects)
+  $fres = (SInv $gf.GetMethod('Find') @($nmList, $src, $projects, 0.3))
+  $d = [Activator]::CreateInstance($exe.GetType('SEBlueprintOrganizer.FindGridsDialog'), @($f, $fres)); (NA $d) | Out-Null; $d.Show($f); Pump 1500
+  $tagB = FieldRaw $d '_tag'
+  V14Check ('Find blueprints: a local project has "Tag selected only" (' + $tagB.Text + ')') ($tagB -ne $null -and $tagB.Visible -and $tagB.Enabled -and $tagB.Text -match '^Tag \d+ PBs? only')
+  Shot $d '129-find-blueprints-tag-only'
+  $d.Close(); $d.Dispose(); Pump 300
+} else { Write-Host '  (no FS PB in the Bushy copy: v14 checks skipped)' }
+
 Call $f 'ShowTab' @('lib'); Pump 500
 Write-Host ("shots in $Out")
 $f.Close(); Pump 500

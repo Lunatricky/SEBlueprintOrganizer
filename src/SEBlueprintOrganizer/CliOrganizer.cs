@@ -24,6 +24,14 @@ SE Blueprint Organizer (library under BlueprintsDir, any folder depth; snapshots
                                    runs it on every blueprint carrying that project code, each grid independently. With
                                    several codes it takes the blueprints that carry ALL of them (--any: at least one) and
                                    updates every listed script each blueprint carries in one pass, one snapshot per blueprint.
+                                   Scripts of a blueprint (no --code): PB tags, build stamps, the notes file's scripts list and untagged
+                                   PBs that run a version of an open project. PBs: tagged ones and their projected copies, plus untagged
+                                   PBs found by content (exact / build stamp / likely selected, possible ones only listed; a projected copy
+                                   of the ship's main grid is listed, not selected). After the snapshot the projections nested inside
+                                   projections are stripped first, so only first-level projected PBs are updated.
+  bpo update <blueprint> ... [--select FS#12,MG#40] [--unselect FS#3] [--tagged-only] [--keep-nested]
+                                   --select / --unselect change the default PB selection (one blueprint; PB numbers as the dry run
+                                   lists them); --tagged-only = tagged PBs only (no content match); --keep-nested = do not strip
   bpo static-test <blueprint> [--setup Full] [--code FS]
                                    read-only file check (exit 0 ok, 2 something failed)
   bpo dupes [--compare-old|--families|--family-counts|--parts]  exact duplicates (grid hash) and near duplicates (shared grid EntityIds, or >= 30 % of the smaller blueprint's
@@ -54,7 +62,7 @@ SE Blueprint Organizer (library under BlueprintsDir, any folder depth; snapshots
 <blueprint> is a path relative to local (Ships/Nau), a full path, or a folder name that is unique.
 ";
 
-        static readonly string[] OrgValueFlags = { "--all-with", "--exclude", "--to", "--folder", "--pb", "--snapshot", "--projector", "--set", "--out" };
+        static readonly string[] OrgValueFlags = { "--select", "--unselect", "--all-with", "--exclude", "--to", "--folder", "--pb", "--snapshot", "--projector", "--set", "--out" };
 
         static int OrganizerCommand(string cmd, Pusher p, Args a, out bool handled)
         {
@@ -235,16 +243,35 @@ SE Blueprint Organizer (library under BlueprintsDir, any folder depth; snapshots
             {
                 Codes = a.Get("--code") != null ? CommaList(a.Get("--code")) : withCodes != null && withCodes.Count > 0 ? withCodes : null,
                 ResetOwnSections = a.Has("--reset-own"), WipeAll = a.Has("--wipe-all-customdata"), Force = a.Has("--force"), DryRun = a.Has("--dry-run"),
+                StripNested = !a.Has("--keep-nested"), MatchUntagged = !a.Has("--tagged-only"),
             };
             WireHistory(p.History, idx);
             var up = new ScriptUpdater(p.S, p.History) { FamilyOf = p.History.FamilyOf };
+            if (a.Get("--select") != null || a.Get("--unselect") != null)
+            {
+                // v14: change the default PB selection of one blueprint (PB numbers as its dry run lists them)
+                if (dirs.Count != 1) { Console.Error.WriteLine("--select / --unselect work on one blueprint"); return 1; }
+                var pv = up.Preview(dirs[0], o);
+                var cands = pv.Codes.SelectMany(c => c.Candidates).ToList();
+                var set = new HashSet<string>(cands.Where(c => c.Selected).Select(c => c.Key), StringComparer.OrdinalIgnoreCase);
+                foreach (var k in CommaList(a.Get("--select") ?? "")) { var key = k.Trim().ToUpperInvariant(); if (!cands.Any(c => string.Equals(c.Key, key, StringComparison.OrdinalIgnoreCase))) { Console.Error.WriteLine(k + " is not listed (see the dry run)"); return 1; } set.Add(key); }
+                foreach (var k in CommaList(a.Get("--unselect") ?? "")) set.Remove(k.Trim().ToUpperInvariant());
+                o.PbPicks = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase) { { dirs[0], set.ToList() } };
+            }
             // with several scripts, each blueprint gets the ones it carries (all of them with --all-with A,B; the carried subset with --any), one snapshot each
             var carried = idx.Entries.GroupBy(e => e.Path, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
             Func<string, List<string>> codesFor = o.Codes == null || o.Codes.Count < 2 || a.Get("--code") != null ? (Func<string, List<string>>)null : d => { BpEntry en; return carried.TryGetValue(d, out en) ? UpdatePlan.CodesFor(en, o.Codes) : null; };
             var results = up.UpdateAll(dirs, o, r =>
             {
                 Console.WriteLine((r.RelPath ?? r.Name) + ": " + r.Status.ToUpperInvariant() + " - " + r.Message);
-                foreach (var c in r.Codes) Console.WriteLine("    " + c.Code.PadRight(4) + " " + (c.Status ?? "-").PadRight(8) + " " + (c.Message ?? "") + (c.Status == "Preview" ? "  [" + c.CdSummary + "]" : ""));
+                if (r.NestedStripped > 0) Console.WriteLine("    nested projections: " + (o.DryRun ? "will strip " : "stripped ") + r.NestedText + (o.DryRun ? " (after the snapshot, before the scripts)" : ""));
+                foreach (var c in r.Codes)
+                {
+                    Console.WriteLine("    " + c.Code.PadRight(4) + " " + (c.Status ?? "-").PadRight(8) + " " + (c.Message ?? "") + (c.Status == "Preview" ? "  [" + c.CdSummary + "]" : ""));
+                    // v14: every PB listed for the script, selected or not, with the reason and %
+                    foreach (var pc in c.Candidates) Console.WriteLine("         " + pc);
+                    if (c.Candidates.Count > 0) Console.WriteLine("         = " + c.Candidates.Count(x => x.Selected) + " selected (" + c.Candidates.Count(x => x.Selected && !x.Projected) + " live, " + c.Candidates.Count(x => x.Selected && x.Projected) + " projected), " + c.Candidates.Count(x => !x.Selected) + " listed only");
+                }
                 if (o.DryRun) foreach (var m in r.Merge) Console.WriteLine("      [" + m.Section + "] " + m.Key + ": current " + (m.Current ?? "(missing)") + ", default " + m.Default + " -> " + m.Result);
             }, codesFor);
             int failed = results.Count(r => r.Status == "Failed"), updated = results.Count(r => r.Ok);

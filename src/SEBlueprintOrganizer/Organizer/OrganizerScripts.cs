@@ -263,6 +263,7 @@ namespace SEBlueprintOrganizer
                     if (dr == DialogResult.OK) RunFindUpdate(res.Script, d.Picks, d.ReplaceTags);
                     else if (dr == DialogResult.Yes) RunLinkChange(res.Script, d.Picks, false);
                     else if (dr == DialogResult.No) RunLinkChange(res.Script, d.Picks, true);
+                    else if (dr == DialogResult.Retry) RunFindTag(res.Script, d.Picks, d.ReplaceTags);
                 }
             });
         }
@@ -302,6 +303,38 @@ namespace SEBlueprintOrganizer
             });
         }
 
+        /// <summary>v14: Find blueprints, Tag selected only: each blueprint's picked PBs get the project's tag (snapshot first, checked, restored on failure).</summary>
+        void RunFindTag(ScriptSource src, List<GridMatch> picks, bool replaceTags)
+        {
+            var proj = S.Find(src.Code);
+            if (proj == null || picks.Count == 0) return;
+            var groups = picks.GroupBy(m => m.E.Path, StringComparer.OrdinalIgnoreCase).ToList();
+            var n = 0;
+            Bg("Tagging " + Plural.N(picks.Count, "PB") + " with " + proj.PbTag + " in " + Plural.N(groups.Count, "blueprint"), () =>
+            {
+                var results = new List<GridUpdateResult>();
+                foreach (var g in groups)
+                {
+                    var e = g.First().E;
+                    GridUpdateResult r;
+                    try
+                    {
+                        var wo = PbTagging.Tag(H, g.Key, proj, g.Select(m => m.Pb).Distinct().ToList(), S.Projects, false, e.Family, replaceTags);
+                        r = new GridUpdateResult { Dir = g.Key, Name = e.Name, RelPath = e.RelPath, Status = wo.Status == "Written" ? "Updated" : wo.Status == "Unchanged" ? "Unchanged" : "Failed", Message = wo.Message, Snapshot = wo.Snapshot, Restored = wo.Restored };
+                    }
+                    catch (Exception ex) { r = new GridUpdateResult { Dir = g.Key, Name = e.Name, RelPath = e.RelPath, Status = "Failed", Message = ex.Message }; }
+                    results.Add(r);
+                    Progress("Tagged " + (++n) + " of " + groups.Count + ": " + r);
+                }
+                return results;
+            }, results =>
+            {
+                SetStatus(src.Title + ": tagged in " + results.Count(r => r.Ok) + " of " + Plural.N(results.Count, "blueprint"));
+                using (var rd = new ResultsDialog(results)) { rd.Text = "Find blueprints · " + src.Title + " · tag only · results"; rd.ShowDialog(this); }
+                RefreshIndex();
+            });
+        }
+
         /// <summary>v7: "Mark only, don't update" / "Unlink ticked": sidecar-only edits; a snapshot is taken first.</summary>
         void RunLinkChange(ScriptSource src, List<GridMatch> picks, bool unlink)
         {
@@ -329,7 +362,7 @@ namespace SEBlueprintOrganizer
         readonly DataGridView _g;
         readonly CheckBox _possible;
         readonly Button _ok;
-        Button _mark, _unlink;
+        Button _mark, _unlink, _tag;
         readonly Label _count;
         readonly HashSet<GridMatch> _ticked = new HashSet<GridMatch>();
         public List<GridMatch> Picks = new List<GridMatch>();
@@ -421,6 +454,16 @@ namespace SEBlueprintOrganizer
                 _unlink.Click += (o, e) => ConfirmLink(true);
                 bottom.Controls.Add(_unlink); bottom.Controls.Add(_mark);
             }
+            else
+            {
+                // v14: tag once, update later (Update scripts finds tagged PBs; untagged ones only by their program)
+                _tag = Theme.Button("Tag selected only");
+                _tag.Name = "tagOnly"; _tag.AccessibleName = "Tag selected only";
+                _tag.Margin = new Padding(8, 0, 0, 0);
+                new ToolTip().SetToolTip(_tag, "Give the selected PBs the " + r.Script.PbTag + " tag (default block name + tag), once. Snapshot first; no script or Custom Data is written.");
+                _tag.Click += (o, e) => Confirm(true);
+                bottom.Controls.Add(_tag);
+            }
             bottom.Controls.Add(_count);
             CancelButton = close;
             Controls.Add(_g); Controls.Add(bottom); Controls.Add(top);
@@ -477,9 +520,13 @@ namespace SEBlueprintOrganizer
                 _mark.Enabled = t.Any(m => !(m.Linked != null && m.Linked.State == WsLinkState.PbMissing));
                 _unlink.Enabled = t.Any(m => m.Linked != null);
             }
+            if (_tag != null) { var n = t.Count(m => !m.Tagged); _tag.Enabled = n > 0; _tag.Text = n == 0 ? "Tag selected only" : "Tag " + Plural.N(n, "PB") + " only…"; }
         }
 
-        void Confirm()
+        void Confirm() { Confirm(false); }
+
+        /// <summary>tagOnly (v14, local projects): only give the selected PBs the project's tag, once, so Update scripts finds them by their tag.</summary>
+        void Confirm(bool tagOnly)
         {
             var t = R.Matches.Where(_ticked.Contains).ToList();
             if (t.Count == 0) return;
@@ -497,6 +544,18 @@ namespace SEBlueprintOrganizer
             var list = string.Join("\n", bps.Take(14).Select(g => "• " + (g.First().E.RelPath ?? g.First().E.Name) + ": " + string.Join(", ", g.Select(m => "#" + m.Pb))));
             var what = Ws ? "write " + R.Script.Title + " (Script.cs) into " + Plural.N(t.Count, "PB") + " and record the link in each blueprint's notes file"
                           : "tag " + Plural.N(t.Count(m => !m.Tagged), "PB") + " with " + R.Script.PbTag + " and push the current " + R.Script.Code + " build to " + Plural.N(t.Count, "PB") + " (missing Custom Data defaults filled from recipe.json when there is one)";
+            if (tagOnly)
+            {
+                var untagged = t.Where(m => !m.Tagged).ToList();
+                if (untagged.Count == 0) { ChoiceDialog.OkCancel(this, "Every selected PB already carries " + R.Script.PbTag + ".", "Tag selected only", false, "OK"); return; }
+                var tl = string.Join("\n", untagged.GroupBy(m => m.E.Path, StringComparer.OrdinalIgnoreCase).Take(14).Select(g => "• " + (g.First().E.RelPath ?? g.First().E.Name) + ": " + string.Join(", ", g.Select(m => "#" + m.Pb))));
+                var tt = "Tag " + Plural.N(untagged.Count, "PB") + " with " + R.Script.PbTag + " (name reset to the default block name + tag). No script or Custom Data is written; Update scripts then finds these PBs by their tag.\n\n" + tl +
+                         "\n\nEach blueprint gets one snapshot in .history before it is written, is checked afterwards and restored if the check fails.";
+                if (!ChoiceDialog.OkCancel(this, tt, "Tag selected only", false, "Tag")) return;
+                Picks = untagged;
+                DialogResult = DialogResult.Retry;
+                return;
+            }
             var text = "Update " + Plural.N(bps.Count, "blueprint") + ": " + what + ".\n\n" + list + (bps.Count > 14 ? "\n… +" + (bps.Count - 14) + " more" : "") +
                        "\n\nEach blueprint gets one snapshot in .history before it is written, is checked afterwards and restored if the check fails.";
             if (!ChoiceDialog.OkCancel(this, text, "Update selected", false, "Update")) return;

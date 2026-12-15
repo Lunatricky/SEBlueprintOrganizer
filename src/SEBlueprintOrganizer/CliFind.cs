@@ -29,6 +29,9 @@ Workshop scripts, project finder, find blueprints:
                                    --all = the default selects (exact/stamp/likely/tagged, never another project's tag).
                                    Local project: tags the picked PBs (default name + tag) and runs Update scripts in one pass.
                                    Workshop script: writes Script.cs into the picked PBs and records the link in the notes file.
+  bpo find-blueprints <CODE> --tag-only [--all | --pick ...] [--include-possible] [--replace-tags] [--yes] [--dry-run]
+                                   local project: give the picked PBs the project's tag (default name + tag) once, snapshot
+                                   first; no script or Custom Data is written. Update scripts then finds them by their tag.
   bpo find-blueprints <ws:...> --mark [--all | --pick ...] [--include-possible] [--dry-run]
                                    record the link of the picked PBs in the notes file only (no bp.sbc write, no snapshot)
   bpo find-blueprints --all-workshop [--mark | --update] [--include-possible] [--yes] [--dry-run]
@@ -289,6 +292,10 @@ Workshop scripts, project finder, find blueprints:
             {
                 if (!src.IsWorkshop) { Console.Error.WriteLine("--mark is for workshop scripts (local projects use their PB tag)."); return 1; }
             }
+            else if (a.Has("--tag-only"))
+            {
+                if (src.IsWorkshop) { Console.Error.WriteLine("--tag-only is for local projects (workshop scripts are linked in the notes file: --mark)."); return 1; }
+            }
             else if (!a.Has("--update")) return 0;
 
             // ---- picks
@@ -319,6 +326,7 @@ Workshop scripts, project finder, find blueprints:
             }
             var groups = picks.GroupBy(m => m.E.Path, StringComparer.OrdinalIgnoreCase).ToList();
             if (a.Has("--mark")) Console.WriteLine((a.Has("--dry-run") ? "Would record " : "Record ") + Plural.N(picks.Count, "link") + " to " + src.Label + " in " + Plural.N(groups.Count, "blueprint notes file") + " (notes file only)");
+            else if (a.Has("--tag-only")) Console.WriteLine((a.Has("--dry-run") ? "Would tag " : "Tag ") + Plural.N(picks.Count, "PB") + " in " + Plural.N(groups.Count, "blueprint") + " with " + src.PbTag + " (name only, no script written; one snapshot per blueprint)");
             else Console.WriteLine((a.Has("--dry-run") ? "Would update " : "Update ") + Plural.N(picks.Count, "PB") + " in " + Plural.N(groups.Count, "blueprint") + " with " + src.Label + " (one snapshot per blueprint)");
             if (!a.Has("--yes") && !a.Has("--dry-run") && !a.Has("--mark"))
             {
@@ -337,6 +345,21 @@ Workshop scripts, project finder, find blueprints:
                     if (!lc.Ok) bad++;
                 }
                 Console.WriteLine((groups.Count - bad) + " of " + Plural.N(groups.Count, "blueprint") + " ok (notes file only)");
+                return bad == 0 ? 0 : 1;
+            }
+            if (a.Has("--tag-only"))
+            {
+                // v14: tag the matched PBs once (default name + tag), so Update scripts finds them by their tag; snapshot first, nothing else changes
+                WireHistory(p.History, idx);
+                var proj = p.S.Find(src.Code);
+                int bad = 0;
+                foreach (var g in groups)
+                {
+                    var wo = PbTagging.Tag(p.History, g.Key, proj, g.Select(m => m.Pb).Distinct().ToList(), p.S.Projects, a.Has("--dry-run"), p.History.FamilyOf(g.Key), a.Has("--replace-tags"));
+                    Console.WriteLine("  " + wo);
+                    if (!wo.Ok) bad++;
+                }
+                Console.WriteLine((groups.Count - bad) + " of " + Plural.N(groups.Count, "blueprint") + " ok" + (a.Has("--dry-run") ? " (dry run)" : ""));
                 return bad == 0 ? 0 : 1;
             }
             var results = new List<GridUpdateResult>();

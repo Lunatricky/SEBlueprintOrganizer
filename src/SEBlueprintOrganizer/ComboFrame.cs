@@ -97,7 +97,7 @@ namespace SEBlueprintOrganizer
             {
                 var cb = c as ComboBox;
                 if (cb != null && cb.DropDownStyle == ComboBoxStyle.DropDown && !(cb.Parent is ComboFrame))
-                    res.Add("editable combo '" + Name(cb) + "' has no ComboFrame (its top border can be covered and flickers)");
+                    res.Add("editable combo '" + ComboName(cb) + "' has no ComboFrame (its top border can be covered and flickers)");
                 var fr = c as ComboFrame;
                 if (fr != null && fr.Dock == DockStyle.None && !(parent is FlowLayoutPanel) && !(parent is TableLayoutPanel))
                 {
@@ -106,14 +106,15 @@ namespace SEBlueprintOrganizer
                     {
                         if (ReferenceEquals(s, fr) || !s.Visible || parent.Controls.GetChildIndex(s) > mine) continue;   // lower index = in front
                         if (s.Bounds.IntersectsWith(fr.Bounds))
-                            res.Add("'" + (string.IsNullOrEmpty(s.Text) ? s.GetType().Name : s.Text) + "' (" + s.Bounds + ") is in front of the frame of combo '" + Name(fr.Combo) + "' (" + fr.Bounds + ") and covers its border");
+                            res.Add("'" + (string.IsNullOrEmpty(s.Text) ? s.GetType().Name : s.Text) + "' (" + s.Bounds + ") is in front of the frame of combo '" + ComboName(fr.Combo) + "' (" + fr.Bounds + ") and covers its border");
                     }
                 }
                 if (!(c is ComboBox)) Walk(c, res);
             }
         }
 
-        static string Name(ComboBox cb) { return !string.IsNullOrEmpty(cb.AccessibleName) ? cb.AccessibleName : !string.IsNullOrEmpty(cb.Name) ? cb.Name : "(unnamed)"; }
+        // not Name: that hid Control.Name (CS0108)
+        static string ComboName(ComboBox cb) { return !string.IsNullOrEmpty(cb.AccessibleName) ? cb.AccessibleName : !string.IsNullOrEmpty(cb.Name) ? cb.Name : "(unnamed)"; }
 
         protected override CreateParams CreateParams
         {

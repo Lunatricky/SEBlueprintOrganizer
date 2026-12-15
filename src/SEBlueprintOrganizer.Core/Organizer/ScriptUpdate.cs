@@ -74,6 +74,14 @@ namespace SEBlueprintOrganizer.Core
         /// <summary>v13: Custom Data values edited in the Update scripts dialog: blueprint folder -> overrides (block ordinal, section, key, value).
         /// Written once, after the snapshot, only on that block of that blueprint; never stored anywhere else.</summary>
         public Dictionary<string, List<CdOverride>> Overrides;
+        /// <summary>v14: remove the projections nested inside projections first (after the snapshot, with the scripts), so only first-level
+        /// projected PBs are updated. On by default.</summary>
+        public bool StripNested = true;
+        /// <summary>v14: also offer untagged PBs that run a version of the script (content match); exact / stamped / likely ones are selected.</summary>
+        public bool MatchUntagged = true;
+        /// <summary>v14: the PBs chosen in the dialog per blueprint folder ("FS#3", PB numbers after the nested projections are stripped).
+        /// A folder that is not listed gets the default selection.</summary>
+        public Dictionary<string, List<string>> PbPicks;
 
         public UpdateOptions Copy() { return (UpdateOptions)MemberwiseClone(); }
     }
@@ -87,6 +95,50 @@ namespace SEBlueprintOrganizer.Core
         public int Ordinal = -1;
         public bool OnPb;
         public string Value;
+        /// <summary>v14: a script PB inside a projection (shown under its script, "in Projector Bay"), its projector and PB number.</summary>
+        public bool Projected;
+        public string Projector;
+        public int Pb = -1;
+    }
+
+    /// <summary>v14: a PB Update scripts can write a script to: tagged, a projected copy of a tagged one, or found by its program (ScriptMatch).</summary>
+    public class PbCandidate
+    {
+        public string Code, Name, Projector, Reason;
+        /// <summary>Why it is not selected by default (null when it is).</summary>
+        public string Why;
+        /// <summary>PB number (#N) after the nested projections are stripped.</summary>
+        public int Pb;
+        public bool Projected, Tagged, OnMainGrid, DefaultSelected, Selected;
+        /// <summary>A projected copy of the ship's main grid (whole-ship projection).</summary>
+        public bool ShipCopy;
+        /// <summary>Content match (null for a tagged PB or the projected copy of one).</summary>
+        public ScriptMatch.Result Match;
+        public int Pct { get { return Match == null ? 100 : (int)Math.Round(Match.Score * 100); } }
+        public string Key { get { return Code + "#" + Pb; } }
+        public string Where { get { return Projected ? "in Projector " + Projector : "live"; } }
+        public string Label { get { return Name + (Projected ? " (in Projector " + Projector + ")" : ""); } }
+        public string Kind { get { return Match == null ? (Tagged ? "tagged" : "copy") : Match.Kind == ScriptMatch.Kind.Exact ? "exact" : Match.Kind == ScriptMatch.Kind.Stamp ? "stamp" : Match.IsLikely ? "likely" : "possible"; } }
+
+        public static PbCandidate Of(PbBlock b, string code, ScriptMatch.Result m, string reason, bool selected, string why)
+        {
+            return new PbCandidate { Code = code, Pb = b.Index, Name = b.DisplayName, Projector = b.Projector, Projected = b.Projected, OnMainGrid = b.OnMainGrid, Tagged = m == null && reason.StartsWith("tagged"), Match = m, Reason = reason, DefaultSelected = selected, Why = why };
+        }
+
+        /// <summary>"2 possible matches, 1 projected copy of the ship listed" for a script with nothing selected.</summary>
+        public static string ListedText(IEnumerable<PbCandidate> list)
+        {
+            var l = list.ToList();
+            var parts = new List<string>();
+            int pos = l.Count(c => c.Match != null && !c.Match.IsLikely), ship = l.Count(c => c.ShipCopy), better = l.Count(c => c.Why != null && c.Why.Contains("better")), other = l.Count - pos - ship - better;
+            if (pos > 0) parts.Add(Plural.N(pos, "possible match", "possible matches"));
+            if (ship > 0) parts.Add(Plural.N(ship, "projected copy of the ship", "projected copies of the ship"));
+            if (better > 0) parts.Add(Plural.N(better, "PB another script matches better", "PBs another script matches better"));
+            if (other > 0) parts.Add(Plural.N(other, "PB left out", "PBs left out"));
+            return string.Join(", ", parts) + " listed; select them to update";
+        }
+
+        public override string ToString() { return (Selected ? "[x] " : "[ ] ") + "#" + Pb + " " + Label + "  " + Reason + (!Selected && Why != null ? "  - " + Why : Selected && !DefaultSelected ? "  - selected (not by default)" : !Selected && DefaultSelected ? "  - left out (selected by default)" : ""); }
     }
 
     public class CodeUpdate
@@ -99,6 +151,8 @@ namespace SEBlueprintOrganizer.Core
         public string RecipeNote;
         public int OwnedKeys, MissingKeys;
         public List<string> FreshSections = new List<string>();
+        /// <summary>v14: every PB listed for this script with its reason and whether it is selected.</summary>
+        public List<PbCandidate> Candidates = new List<PbCandidate>();
         public bool Ok { get { return Status == "Updated" || Status == "Preview"; } }
         public string CdSummary { get { return RecipeSkipped ? "no recipe.json: INI defaults skipped" : MissingKeys == 0 ? (OwnedKeys == 0 ? "no owned keys in recipe" : "owned keys complete") : OwnedKeys + " owned keys, " + MissingKeys + " missing"; } }
     }
@@ -113,6 +167,9 @@ namespace SEBlueprintOrganizer.Core
         public bool Restored;
         /// <summary>v13: edited Custom Data values written.</summary>
         public int Edited;
+        /// <summary>v14: nested projections stripped (or to strip, in a preview): the outermost ones, all of them, their projected blocks.</summary>
+        public int NestedStripped, NestedProjections, NestedBlocks;
+        public string NestedText { get { return NestedStripped == 0 ? "no nested projections" : Plural.N(NestedStripped, "nested projection") + (NestedProjections > NestedStripped ? " (" + NestedProjections + " with the ones inside them)" : "") + ", " + NestedBlocks.ToString("N0") + " projected blocks"; } }
         public List<CodeUpdate> Codes = new List<CodeUpdate>();
         public List<CdMergeRow> Merge = new List<CdMergeRow>();
         public bool Ok { get { return Status == "Updated" || Status == "Preview" || Status == "Linked" || Status == "Unlinked" || Status == "Unchanged"; } }
@@ -178,6 +235,8 @@ namespace SEBlueprintOrganizer.Core
             public List<PbBlock> Targets;
             public RecipeDefaults Defaults;
             public CodeUpdate Result;
+            /// <summary>v14: targets whose name carries the tag (checked after the update); content-matched PBs keep their name.</summary>
+            public HashSet<int> Tagged = new HashSet<int>();
         }
 
         static string RelOf(AppSettings s, string dir) { return LibraryScan.RelPath(AppSettings.Expand(s.BlueprintsDir), dir); }
@@ -196,11 +255,38 @@ namespace SEBlueprintOrganizer.Core
                 {
                     bp = BlueprintFile.Load(dir);
                     original = bp.OriginalBytes;
-                    // ---- Find grids: tag the picked PBs first (same DOM, same snapshot)
+                    // ---- Find grids: tag the picked PBs first (same DOM, same snapshot); their numbers are those of the file as it is
                     var pickedByCode = TagPicked(bp, o, r);
-                    var codes = o.Codes != null ? o.Codes.Select(c => c.Trim().ToUpperInvariant()).Distinct().ToList() : CarriedCodes(bp, dir);
+                    var pickedEls = pickedByCode.ToDictionary(kv => kv.Key, kv => kv.Value.Select(i => bp.Pbs[i].El).ToList(), StringComparer.OrdinalIgnoreCase);
+                    // ---- v14: strip the nested projections in memory (written with the scripts, after the snapshot); only first-level projected PBs remain
+                    if (o.StripNested)
+                    {
+                        var st = Projections.StripNested(bp, true);
+                        r.NestedStripped = st.Removed; r.NestedProjections = st.Nested; r.NestedBlocks = st.Blocks;
+                        if (st.Removed > 0) bp.Rescan();
+                    }
+                    var doc = bp;
+                    pickedByCode = pickedEls.ToDictionary(kv => kv.Key, kv => kv.Value.Select(el => doc.Pbs.FindIndex(b => b.El == el)).Where(i => i >= 0).ToList(), StringComparer.OrdinalIgnoreCase);
+
+                    var sigs = new Dictionary<int, ScriptMatch.Sig>();
+                    Func<PbBlock, ScriptMatch.Sig> sigOf = b => { ScriptMatch.Sig sg; if (!sigs.TryGetValue(b.Index, out sg)) sigs[b.Index] = sg = string.IsNullOrWhiteSpace(b.Program) ? null : ScriptMatch.Compute(b.Program); return sg; };
+                    var prepared = new Dictionary<string, PreparedScript>(StringComparer.OrdinalIgnoreCase);
+                    var prepErrors = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    Func<string, PreparedScript> prep = c =>
+                    {
+                        PreparedScript x;
+                        if (prepared.TryGetValue(c, out x)) return x;
+                        if (prepErrors.ContainsKey(c)) return null;
+                        try { string sp = null; if (o.ScriptPaths != null) o.ScriptPaths.TryGetValue(c, out sp); x = _pusher.Prepare(c, sp); prepared[c] = x; return x; }
+                        catch (Exception ex) { prepErrors[c] = ex.Message; return null; }
+                    };
+                    var codes = o.Codes != null ? o.Codes.Select(c => c.Trim().ToUpperInvariant()).Distinct().ToList() : CarriedCodes(bp, dir, o, prep, sigOf);
                     if (o.Codes == null) foreach (var c in pickedByCode.Keys) if (!codes.Contains(c)) codes.Add(c);
-                    if (codes.Count == 0) { r.Status = "Skipped"; r.Message = "no open project's tag or stamp in this blueprint"; return Done(r); }
+                    if (codes.Count == 0) { r.Status = "Skipped"; r.Message = "no open project's tag, stamp, notes-file script or matching program in this blueprint"; return Done(r); }
+
+                    // ---- v14: untagged PBs running a version of a script (the Find blueprints matcher), each PB offered to its best script
+                    var matches = o.MatchUntagged ? MatchUntagged(bp, codes, prep, sigOf) : new Dictionary<int, Dictionary<string, ScriptMatch.Result>>();
+                    var picks = PicksFor(o, dir);
 
                     // ---- plan every script
                     var plans = new List<Plan>();
@@ -211,25 +297,28 @@ namespace SEBlueprintOrganizer.Core
                         var p = S.Find(code);
                         if (p == null) { cu.Status = "Skipped"; cu.Message = code + " is not an open project"; continue; }
                         cu.Name = p.Name;
-                        PreparedScript ps;
-                        try { string sp = null; if (o.ScriptPaths != null) o.ScriptPaths.TryGetValue(code, out sp); ps = _pusher.Prepare(code, sp); }
-                        catch (Exception ex) { cu.Status = "Failed"; cu.Message = ex.Message; continue; }
+                        var ps = prep(code);
+                        if (ps == null) { cu.Status = "Failed"; string pe; cu.Message = prepErrors.TryGetValue(code, out pe) ? pe : "the script could not be read"; continue; }
                         cu.Stamp = ps.Git.Sha;
-                        var tagged = bp.Pbs.Where(b => b.HasTag(p.PbTag)).ToList();
-                        if (tagged.Count == 0) { cu.Status = "Skipped"; cu.Message = "no PB tagged " + p.PbTag; continue; }
-                        var targets = Pusher.WithProjectedCopies(bp, tagged, tagged);
-                        targets = targets.GroupBy(t => t.Index).Select(g => g.First()).OrderBy(t => t.Index).ToList();
                         List<int> picked;
                         if (!pickedByCode.TryGetValue(code, out picked)) picked = new List<int>();
+                        cu.Candidates = Candidates(bp, p, matches, picked, picks);
+                        var targets = cu.Candidates.Where(c => c.Selected).Select(c => bp.Pbs[c.Pb]).ToList();
+                        if (targets.Count == 0)
+                        {
+                            cu.Status = "Skipped";
+                            cu.Message = cu.Candidates.Count == 0 ? "no PB tagged " + p.PbTag + (o.MatchUntagged ? " and no PB runs a version of it" : "") : "nothing selected (" + PbCandidate.ListedText(cu.Candidates) + ")";
+                            continue;
+                        }
                         // a PB the user picked in Find grids may hold another stamp (an old fork): picking it is the confirmation
                         var conflicts = targets.Where(t => t.StampCode != null && t.StampCode != code && !picked.Contains(t.Index)).ToList();
                         if (conflicts.Count > 0 && !o.Force) { cu.Status = "Skipped"; cu.Message = string.Join(", ", conflicts.Select(t => "'" + t.DisplayName + "' holds a " + t.StampCode + " script")) + " (use force to overwrite)"; continue; }
-                        cu.Blocks = targets.Select(t => t.DisplayName + (t.Projected ? " (in " + t.Grid + ")" : "")).ToList();
+                        cu.Blocks = targets.Select(t => t.Label).ToList();
                         if (picked.Count > 0) cu.Tagged = picked.Count;
                         var defs = RecipeDefaults.For(p);
                         if (!defs.HasRecipe) { cu.RecipeSkipped = true; cu.RecipeNote = "no recipe.json: recipe steps and INI defaults skipped (not an error)"; }
                         else if (defs.Error != null) { cu.RecipeSkipped = true; cu.RecipeNote = "recipe.json unreadable: " + defs.Error; }
-                        plans.Add(new Plan { P = p, Ps = ps, Targets = targets, Defaults = defs, Result = cu });
+                        plans.Add(new Plan { P = p, Ps = ps, Targets = targets, Defaults = defs, Result = cu, Tagged = new HashSet<int>(targets.Where(t => t.HasTag(p.PbTag)).Select(t => t.Index)) });
                     }
                     if (plans.Count == 0) { r.Status = r.Codes.Any(c => c.Status == "Failed") ? "Failed" : "Skipped"; r.Message = string.Join("; ", r.Codes.Select(c => c.Code + ": " + c.Message)); return Done(r); }
 
@@ -243,7 +332,7 @@ namespace SEBlueprintOrganizer.Core
                     if (o.DryRun)
                     {
                         foreach (var pl in plans) { pl.Result.Status = "Preview"; pl.Result.Message = "would push " + pl.Ps.Stamp.Substring(3) + " to " + string.Join(", ", pl.Result.Blocks) + (pl.Result.Tagged > 0 ? " (tagging " + Plural.N(pl.Result.Tagged, "PB") + " first)" : ""); }
-                        r.Status = "Preview"; r.Message = Plural.N(plans.Count, "script") + " would be pushed";
+                        r.Status = "Preview"; r.Message = Plural.N(plans.Count, "script") + " would be pushed" + (r.NestedStripped > 0 ? "; will strip " + r.NestedText + " first" : "");
                         return r;
                     }
 
@@ -316,7 +405,7 @@ namespace SEBlueprintOrganizer.Core
                         {
                             var pb = chk.Pbs[i];
                             if (pb.Program != c.pl.Ps.Text) throw new InvalidDataException("check failed: script read back from '" + pb.DisplayName + "' differs from what was written");
-                            if (!pb.HasTag(c.pl.P.PbTag)) throw new InvalidDataException("check failed: '" + pb.DisplayName + "' has no " + c.pl.P.PbTag + " tag after the update");
+                            if (c.pl.Tagged.Contains(i) && !pb.HasTag(c.pl.P.PbTag)) throw new InvalidDataException("check failed: '" + pb.DisplayName + "' has no " + c.pl.P.PbTag + " tag after the update");
                         }
                         if (c.pl.Result.RecipeSkipped) continue;
                         foreach (var it in c.pl.Defaults.Items)
@@ -339,6 +428,7 @@ namespace SEBlueprintOrganizer.Core
                             }
                     }
                     if (File.Exists(b5)) throw new IOException("check failed: bp.sbcB5 still exists");
+                    if (r.NestedStripped > 0 && Projections.List(chk, false).Any(x => x.HasProjection && x.Nested)) throw new InvalidDataException("check failed: a nested projection is still there");
                     chk.Release(); chk = null; Mem.Release();
 
                     // ---- sidecar
@@ -350,7 +440,7 @@ namespace SEBlueprintOrganizer.Core
                     }
                     var skipped = r.Codes.Where(c => c.Status == "Skipped" || c.Status == "Failed").ToList();
                     r.Status = "Updated";
-                    r.Message = string.Join(", ", plans.Select(x => x.P.Code)) + " updated (" + (r.Edited > 0 ? Plural.N(r.Edited, "edited value") + ", " : "") + "snapshot " + r.Snapshot.ArchiveName + (hadB5 ? ", bp.sbcB5 deleted" : "") + scNote + ")" + (skipped.Count > 0 ? "; " + string.Join("; ", skipped.Select(c => c.Code + " " + c.Status.ToLowerInvariant() + ": " + c.Message)) : "");
+                    r.Message = string.Join(", ", plans.Select(x => x.P.Code)) + " updated (" + (r.Edited > 0 ? Plural.N(r.Edited, "edited value") + ", " : "") + "snapshot " + r.Snapshot.ArchiveName + (r.NestedStripped > 0 ? ", " + Plural.N(r.NestedStripped, "nested projection") + " stripped" : "") + (hadB5 ? ", bp.sbcB5 deleted" : "") + scNote + ")" + (skipped.Count > 0 ? "; " + string.Join("; ", skipped.Select(c => c.Code + " " + c.Status.ToLowerInvariant() + ": " + c.Message)) : "");
                     return Done(r);
                 }
                 catch (Exception ex)
@@ -415,12 +505,115 @@ namespace SEBlueprintOrganizer.Core
             return new List<CdOverride>();
         }
 
-        List<string> CarriedCodes(BlueprintFile bp, string dir)
+        /// <summary>The scripts of a blueprint when none are named: tags in PB names, the build stamp of an untagged PB, the notes file's
+        /// "scripts" list, and (v14) an untagged PB that runs an exact, stamped or likely version of an open project. Project order.</summary>
+        List<string> CarriedCodes(BlueprintFile bp, string dir, UpdateOptions o, Func<string, PreparedScript> prep, Func<PbBlock, ScriptMatch.Sig> sigOf)
         {
-            var codes = new List<string>();
+            var codes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var p in S.Projects)
                 if (bp.Pbs.Any(b => b.HasTag(p.PbTag))) codes.Add(p.Code);
-            return codes;
+            foreach (var b in bp.Pbs)
+                if (b.StampCode != null && S.Find(b.StampCode) != null && !S.Projects.Any(p => b.HasTag(p.PbTag))) codes.Add(b.StampCode);
+            try
+            {
+                string err;
+                var sc = Sidecar.TryLoad(dir, out err);
+                if (sc != null && sc.Scripts != null) foreach (var c in sc.Scripts) { var cc = (c ?? "").Trim().ToUpperInvariant(); if (S.Find(cc) != null) codes.Add(cc); }
+            }
+            catch (Exception ex) { Log.Warn(Path.GetFileName(dir) + ": notes file not read for its scripts: " + ex.Message); }
+            if (o.MatchUntagged)
+            {
+                var rest = S.Projects.Select(p => p.Code).Where(c => !codes.Contains(c)).ToList();
+                if (rest.Count > 0)
+                {
+                    var m = MatchUntagged(bp, rest, prep, sigOf);
+                    foreach (var c in rest) if (m.Values.Any(d => { ScriptMatch.Result x; return d.TryGetValue(c, out x) && x.IsLikely; })) codes.Add(c);
+                }
+            }
+            return S.Projects.Select(p => p.Code).Where(codes.Contains).Distinct().ToList();
+        }
+
+        /// <summary>v14: untagged PB number -> script code -> match, for the PBs that run an exact, stamped, likely or possible version of a script
+        /// (ScriptMatch, the Find blueprints matcher). A PB tagged for any open project, or stamped by another open project, is left out.</summary>
+        Dictionary<int, Dictionary<string, ScriptMatch.Result>> MatchUntagged(BlueprintFile bp, IEnumerable<string> codes, Func<string, PreparedScript> prep, Func<PbBlock, ScriptMatch.Sig> sigOf)
+        {
+            var res = new Dictionary<int, Dictionary<string, ScriptMatch.Result>>();
+            var scripts = new List<KeyValuePair<string, ScriptMatch.Sig>>();
+            foreach (var c in codes)
+            {
+                if (S.Find(c) == null) continue;
+                var ps = prep(c);
+                if (ps != null) scripts.Add(new KeyValuePair<string, ScriptMatch.Sig>(c, ScriptMatch.Compute(ps.Text)));
+            }
+            if (scripts.Count == 0) return res;
+            foreach (var b in bp.Pbs)
+            {
+                if (S.Projects.Any(p => b.HasTag(p.PbTag))) continue;
+                var stamp = b.StampCode;
+                bool otherStamp = stamp != null && S.Find(stamp) != null;
+                var sg = sigOf(b);
+                if (sg == null || sg.Empty) continue;
+                foreach (var s in scripts)
+                {
+                    if (otherStamp && !string.Equals(stamp, s.Key, StringComparison.OrdinalIgnoreCase)) continue;
+                    var m = ScriptMatch.Compare(s.Value, sg, stamp, s.Key);
+                    if (m.Kind == ScriptMatch.Kind.None) continue;
+                    Dictionary<string, ScriptMatch.Result> d;
+                    if (!res.TryGetValue(b.Index, out d)) res[b.Index] = d = new Dictionary<string, ScriptMatch.Result>(StringComparer.OrdinalIgnoreCase);
+                    d[s.Key] = m;
+                }
+            }
+            return res;
+        }
+
+        /// <summary>
+        /// v14: the PBs this script can be written to and which are selected by default: tagged PBs and the projected copies of tagged ones (as
+        /// before), then untagged PBs found by content: exact, build stamp and likely are selected, possible ones only listed, and a PB another
+        /// script of this update matches better is listed for that one. When the script runs on the live main grid (the ship's own script, e.g.
+        /// FS, MS), its PBs on a projected copy of the main grid (whole-ship projection: same grid name as the main grid, or a PB with the name and
+        /// position of one on the main grid) are not selected by default: they do not run in a printed missile. picks (the dialog's choice for this blueprint) replaces the defaults; PBs picked in Find
+        /// blueprints are always selected.
+        /// </summary>
+        static List<PbCandidate> Candidates(BlueprintFile bp, Project p, Dictionary<int, Dictionary<string, ScriptMatch.Result>> matches, List<int> picked, HashSet<string> picks)
+        {
+            var code = p.Code;
+            var list = new List<PbCandidate>();
+            var tagged = bp.Pbs.Where(b => b.HasTag(p.PbTag)).ToList();
+            var withCopies = tagged.Count == 0 ? tagged : Pusher.WithProjectedCopies(bp, tagged, tagged);
+            foreach (var b in withCopies.GroupBy(x => x.Index).Select(g => g.First()).OrderBy(x => x.Index))
+                list.Add(PbCandidate.Of(b, code, null, b.HasTag(p.PbTag) ? "tagged " + p.PbTag : "projected copy of a tagged PB", true, null));
+            foreach (var kv in matches.OrderBy(k => k.Key))
+            {
+                ScriptMatch.Result m;
+                if (!kv.Value.TryGetValue(code, out m) || list.Any(c => c.Pb == kv.Key)) continue;
+                var best = kv.Value.OrderByDescending(x => x.Value.Score).ThenBy(x => string.Equals(x.Key, code, StringComparison.OrdinalIgnoreCase) ? 0 : 1).First();
+                string why = null;
+                if (!string.Equals(best.Key, code, StringComparison.OrdinalIgnoreCase) && best.Value.Score > m.Score) why = best.Key + " matches it better (" + Math.Round(best.Value.Score * 100) + "%): not selected";
+                else if (!m.IsLikely) why = "possible match: listed, not selected";
+                list.Add(PbCandidate.Of(bp.Pbs[kv.Key], code, m, m.Text, why == null, why));
+            }
+            var mainName = bp.MainGridName;
+            var mainPbs = bp.Pbs.Where(b => b.OnMainGrid).ToList();
+            // only for the ship's own script: one that runs on the live main grid (a missile blueprint that prints copies of itself keeps them)
+            bool shipScript = list.Any(c => !c.Projected && c.OnMainGrid && c.DefaultSelected);
+            foreach (var c in list.Where(c => shipScript && c.Projected && c.DefaultSelected))
+            {
+                var b = bp.Pbs[c.Pb];
+                bool copy = (mainName != null && string.Equals(b.GridName, mainName, StringComparison.Ordinal)) || mainPbs.Any(x => x.Position.Length > 0 && x.Position == b.Position && x.DisplayName == b.DisplayName);
+                if (copy) { c.DefaultSelected = false; c.ShipCopy = true; c.Why = "projected copy of the ship's main grid (whole-ship projection): not selected"; }
+            }
+            foreach (var c in list) c.Selected = picks != null ? picks.Contains(c.Key) : c.DefaultSelected;
+            foreach (var c in list) if (picked.Contains(c.Pb)) c.Selected = true;
+            return list;
+        }
+
+        /// <summary>v14: the dialog's PB choice for this blueprint folder ("FS#3"), or null for the defaults.</summary>
+        static HashSet<string> PicksFor(UpdateOptions o, string dir)
+        {
+            if (o == null || o.PbPicks == null) return null;
+            foreach (var kv in o.PbPicks)
+                if (kv.Value != null && string.Equals(CdEdits.Norm(kv.Key), dir, StringComparison.OrdinalIgnoreCase)) return new HashSet<string>(kv.Value.Select(x => x.Trim()), StringComparer.OrdinalIgnoreCase);
+            return null;
         }
 
         static IEnumerable<XmlElement> TargetsFor(BlueprintFile bp, List<XmlElement> all, Plan pl, RecipeDefaults.Item it, List<int> pbIdx = null)
@@ -435,16 +628,20 @@ namespace SEBlueprintOrganizer.Core
         {
             if (pl.Result.RecipeSkipped) return;
             var all = bp.AllBlocks().ToList();
+            var pbOf = new Dictionary<XmlElement, PbBlock>();
+            foreach (var b in bp.Pbs) pbOf[b.El] = b;
             foreach (var it in pl.Defaults.Items)
                 foreach (var el in TargetsFor(bp, all, pl, it))
                 {
+                    PbBlock pbk;
+                    pbOf.TryGetValue(el, out pbk);
                     var cur = o.WipeAll ? "" : BlueprintFile.GetCustomData(el) ?? "";
                     var pairs = o.ResetOwnSections ? null : IniSections.Pairs(cur, it.Section);
-                    var label = BlueprintFile.BlockLabel(el);
+                    var label = BlueprintFile.BlockLabel(el) + (pbk != null && pbk.Projected ? " in Projector " + pbk.Projector : "");
                     foreach (var kv in it.Pairs)
                     {
                         var have = pairs == null ? default(KeyValuePair<string, string>) : pairs.FirstOrDefault(x => string.Equals(x.Key, kv.Key, StringComparison.OrdinalIgnoreCase));
-                        var row = new CdMergeRow { Code = pl.P.Code, Section = it.Section, Block = label, Key = kv.Key, Default = kv.Value, Fresh = pairs == null, Ordinal = all.IndexOf(el), OnPb = pl.Targets.Any(t => t.El == el) };
+                        var row = new CdMergeRow { Code = pl.P.Code, Section = it.Section, Block = label, Key = kv.Key, Default = kv.Value, Fresh = pairs == null, Ordinal = all.IndexOf(el), OnPb = pl.Targets.Any(t => t.El == el), Projected = pbk != null && pbk.Projected, Projector = pbk == null ? null : pbk.Projector, Pb = pbk == null ? -1 : pbk.Index };
                         row.Value = have.Key == null ? kv.Value : have.Value;
                         if (have.Key == null) { row.Fill = true; row.Current = null; row.Result = "Fill default " + kv.Value + (pairs == null ? " (new section)" : " (appended)"); }
                         else { row.Current = have.Value; row.Result = have.Value == kv.Value ? "Keep player value" : "Keep player value " + have.Value; }

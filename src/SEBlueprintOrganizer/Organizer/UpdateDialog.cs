@@ -16,6 +16,10 @@ namespace SEBlueprintOrganizer
     /// Use current / Use default, invalid values are marked and block the update. They are written only by Snapshot and update (after the
     /// snapshot), only to that PB of that blueprint, and never remembered. A bulk update lists every blueprint with a Select box (all
     /// selected): a blueprint left out is not updated; clicking one shows its PB tabs, and edits stay per blueprint while the dialog is open.
+    /// v14: "Programmable blocks per script" lists every PB a script can be written to with the reason and match % and a Select box
+    /// (tagged / exact / likely selected; possible matches and projected copies of the ship's main grid listed only), and says how many nested
+    /// projections will be stripped first. Projected PBs appear under their script ("in Projector Bay"): in the tab of the script's live PB,
+    /// or one tab for the script, never a tab per projector.
     /// </summary>
     class UpdateDialog : QuietForm
     {
@@ -33,8 +37,10 @@ namespace SEBlueprintOrganizer
         /// <summary>v13: edited values and the selected blueprints; lives only as long as this dialog.</summary>
         internal readonly CdEdits Edits = new CdEdits();
         CheckBox _reset, _wipe, _force;
-        DataGridView _codes, _merge, _picker;
-        Label _mergeNote, _editNote;
+        DataGridView _codes, _merge, _picker, _pbs;
+        Label _mergeNote, _editNote, _pbNote;
+        /// <summary>v14: tab key -> the block ordinals it shows (a script's projected PBs share the tab of its live PB, or one tab per script).</summary>
+        readonly Dictionary<int, List<int>> _tabMembers = new Dictionary<int, List<int>>();
         Button _ok;
         CdTabStrip _tabs;
         readonly Dictionary<string, GridUpdateResult> _previews = new Dictionary<string, GridUpdateResult>(StringComparer.OrdinalIgnoreCase);
@@ -57,16 +63,18 @@ namespace SEBlueprintOrganizer
             var top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Theme.Bg };
             top.Controls.Add(Dlg.Title(_single ? "Update scripts · " + targets[0].Name : "Update scripts · " + UpdatePlan.Summary(plan) + (Codes != null ? "  (" + string.Join(", ", Codes) + ")" : "")));
             var codes = Codes != null ? string.Join(" + ", Codes) : "every project code found in the blueprint";
-            top.Controls.Add(Dlg.Note("Pushes the local build of " + codes + " into the tagged PBs (projected copies too). Custom Data: only missing keys of the script's own sections are filled from recipe.json; player values and key order stay. " +
+            top.Controls.Add(Dlg.Note("Pushes the local build of " + codes + " into its PBs: tagged ones and their projected copies, plus untagged PBs that run a version of the script (exact, build stamp and likely are selected; possible matches are listed, not selected). The projections nested inside projections are stripped first, after the snapshot. Custom Data: only missing keys of the script's own sections are filled from recipe.json; player values and key order stay. " +
                 "Each blueprint: one snapshot to .history before its first write → write all its scripts → read back and check → restore from the snapshot if the check fails."));
             top.Controls.Add(Dlg.Note("The Result column can be edited for this update only (it is not remembered): edited values are highlighted; right-click one for Use current / Use default.", Theme.Txt));
 
-            var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, BackColor = Theme.Bg };
+            var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 8, BackColor = Theme.Bg };
             body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            body.RowStyles.Add(new RowStyle(SizeType.Percent, 35));
+            body.RowStyles.Add(new RowStyle(SizeType.Percent, 26));
+            body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            body.RowStyles.Add(new RowStyle(SizeType.Percent, 28));
             body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            body.RowStyles.Add(new RowStyle(SizeType.Percent, 65));
+            body.RowStyles.Add(new RowStyle(SizeType.Percent, 46));
             body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             if (_single)
             {
@@ -112,15 +120,45 @@ namespace SEBlueprintOrganizer
                 body.Controls.Add(_picker, 0, 1);
             }
 
+            // v14: every PB each script can be written to: tagged ones, their projected copies and untagged PBs found by their program
+            var pbh = new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = Theme.Bg, Margin = new Padding(0, 8, 0, 8) };
+            pbh.Controls.Add(new Label { Text = "Programmable blocks per script", AutoSize = true, ForeColor = Theme.Txt, Font = Theme.UiBold, Margin = new Padding(0, 0, 8, 0) });
+            _pbNote = new Label { Name = "pbNote", Text = "", AutoSize = true, ForeColor = Theme.Dim, Margin = new Padding(0, 3, 8, 0) };
+            pbh.Controls.Add(_pbNote);
+            body.Controls.Add(pbh, 0, 2);
+            _pbs = Dlg.Grid(); _pbs.Name = "pbs"; _pbs.AccessibleName = "Programmable blocks per script";
+            _pbs.Columns.Add(new DataGridViewCheckBoxColumn { Name = "tick", HeaderText = "Select", Width = 54 });
+            OrganizerForm.AddCol(_pbs, "code", "Script", 60);
+            OrganizerForm.AddCol(_pbs, "pb", "Programmable block", 260);
+            OrganizerForm.AddCol(_pbs, "where", "Where", 200);
+            OrganizerForm.AddCol(_pbs, "match", "Why it is listed (match %)", 280);
+            OrganizerForm.AddCol(_pbs, "note", "Note", 200, fill: true);
+            _pbs.CellMouseClick += (o, e) =>
+            {
+                if (e.RowIndex < 0 || e.ColumnIndex < 0 || e.Button != MouseButtons.Left || _pbs.Columns[e.ColumnIndex].Name != "tick") return;
+                TogglePb(e.RowIndex);
+            };
+            _pbs.KeyDown += (o, e) => { if (e.KeyCode == Keys.Space && _pbs.CurrentRow != null) { TogglePb(_pbs.CurrentRow.Index); e.Handled = true; } };
+            _pbs.CellFormatting += (o, e) =>
+            {
+                if (e.RowIndex < 0) return;
+                var c = _pbs.Rows[e.RowIndex].Tag as PbCandidate;
+                if (c == null) { e.CellStyle.ForeColor = Theme.Dim; return; }
+                var col = _pbs.Columns[e.ColumnIndex].Name;
+                if (col == "match") e.CellStyle.ForeColor = c.Match == null || c.Match.Kind == ScriptMatch.Kind.Exact || c.Match.Kind == ScriptMatch.Kind.Stamp ? Theme.Ok : c.Match.IsLikely ? Theme.Acc : Theme.Warn;
+                else if (col == "note" || col == "where") e.CellStyle.ForeColor = Theme.Dim;
+            };
+            body.Controls.Add(_pbs, 0, 3);
+
             var mh = new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = Theme.Bg, Margin = new Padding(0, 8, 0, 8) };
             mh.Controls.Add(new Label { Text = "Custom Data merge preview", AutoSize = true, ForeColor = Theme.Txt, Font = Theme.UiBold, Margin = new Padding(0, 0, 8, 0) });
             _mergeNote = new Label { Text = "", AutoSize = true, ForeColor = Theme.Dim, Margin = new Padding(0, 3, 8, 0) };
             mh.Controls.Add(_mergeNote);
-            body.Controls.Add(mh, 0, 2);
+            body.Controls.Add(mh, 0, 4);
 
             _tabs = new CdTabStrip { Dock = DockStyle.Fill, Visible = false };
             _tabs.SelectedChanged += (o, e) => FillMerge();
-            body.Controls.Add(_tabs, 0, 3);
+            body.Controls.Add(_tabs, 0, 5);
 
             _merge = Dlg.Grid(); _merge.Name = "merge";
             _merge.ReadOnly = false;
@@ -211,9 +249,9 @@ namespace SEBlueprintOrganizer
                 useDef.Text = "Use default (" + m.Default + ")";
                 _cellMenu.Show(_merge, _merge.PointToClient(Cursor.Position));
             };
-            body.Controls.Add(_merge, 0, 4);
+            body.Controls.Add(_merge, 0, 6);
             _editNote = new Label { Text = "", AutoSize = true, ForeColor = Theme.Dim, Margin = new Padding(0, 8, 0, 0) };
-            body.Controls.Add(_editNote, 0, 5);
+            body.Controls.Add(_editNote, 0, 7);
 
             var opts = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Theme.Bg, Padding = new Padding(0, 8, 0, 0) };
             var r1 = new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = Theme.Bg };
@@ -256,6 +294,7 @@ namespace SEBlueprintOrganizer
             {
                 Codes = Codes == null ? null : T.Count == 1 ? (UpdatePlan.CodesFor(T[0], Codes) ?? Codes) : Codes,
                 ResetOwnSections = _reset.Checked, WipeAll = _wipe.Checked, Force = _force.Checked, DryRun = dry,
+                PbPicks = Edits.PbPicksForUpdate(AllDirs()),
             };
         }
 
@@ -269,6 +308,7 @@ namespace SEBlueprintOrganizer
             SelectedTargets = T.Where(t => Edits.IsSelected(t.Path)).ToList();
             Options = MakeOptions(false);
             Options.Overrides = Edits.ForUpdate(dirs);
+            Options.PbPicks = Edits.PbPicksForUpdate(dirs);
             DialogResult = DialogResult.OK;
         }
 
@@ -331,7 +371,8 @@ namespace SEBlueprintOrganizer
             BusyCursor.On(this);
             var reading = "Reading " + e.Name + (e.SbcSize > 0 ? " (" + BlueprintIndex.FormatBytes(e.SbcSize) + ")" : "") + " for the preview…";
             if (_single) { _codes.Rows.Clear(); _codes.Rows.Add("", reading, "", "", ""); }
-            _tabs.Visible = false; _tabOrdinals.Clear();
+            _tabs.Visible = false; _tabOrdinals.Clear(); _tabMembers.Clear();
+            _pbs.Rows.Clear(); _pbs.Rows.Add(false, "", reading, "", "", ""); _pbNote.Text = "";
             _merge.Rows.Clear(); _merge.Rows.Add("", "", reading, "", "", "", "");
             _mergeNote.Text = reading;
             Task.Run(() =>
@@ -368,9 +409,10 @@ namespace SEBlueprintOrganizer
                 foreach (var c in r.Codes)
                     _codes.Rows.Add(c.Code, string.Join(", ", c.Blocks), c.Stamp ?? "", c.Status + (string.IsNullOrEmpty(c.Message) ? "" : ": " + c.Message), c.CdSummary);
             }
-            var keep = _tabs.SelectedIndex >= 0 && _tabs.SelectedIndex < _tabOrdinals.Count ? _tabOrdinals[_tabs.SelectedIndex] : -1;
-            _tabOrdinals.Clear();
-            foreach (var g in r.Merge.GroupBy(m => m.Ordinal).OrderBy(g => g.First().OnPb ? 0 : 1).ThenBy(g => g.Key)) _tabOrdinals.Add(g.Key);
+            if (Edits.Prune(e.Path, r.Merge) > 0) RefreshCounts();   // edits of a PB that was left out go with it
+            FillPbs(e, r);
+            var keep = _tabs.SelectedIndex >= 0 && _tabs.SelectedIndex < _tabOrdinals.Count ? _tabOrdinals[_tabs.SelectedIndex] : int.MinValue;
+            BuildTabs(r);
             var sel = Math.Max(0, _tabOrdinals.IndexOf(keep));
             _tabs.SetTabs(_tabOrdinals.Select(TabTitle), sel);
             _tabs.Visible = _tabOrdinals.Count > 1;
@@ -381,17 +423,77 @@ namespace SEBlueprintOrganizer
             FillMerge();
         }
 
+        /// <summary>v14: tabs = one per live block; a script's projected PBs go into the tab of its (first) live PB, or one tab per script
+        /// when it has no live PB, never a tab per projector.</summary>
+        void BuildTabs(GridUpdateResult r)
+        {
+            _tabOrdinals.Clear(); _tabMembers.Clear();
+            var codes = r.Merge.Select(m => m.Code).Distinct().ToList();
+            Func<CdMergeRow, int> keyOf = m =>
+            {
+                if (!(m.OnPb && m.Projected)) return m.Ordinal;
+                var live = r.Merge.Where(x => x.Code == m.Code && x.OnPb && !x.Projected).Select(x => x.Ordinal).DefaultIfEmpty(int.MinValue).Min();
+                return live != int.MinValue ? live : -1000 - codes.IndexOf(m.Code);
+            };
+            foreach (var g in r.Merge.GroupBy(keyOf).OrderBy(g => g.Any(m => m.OnPb) ? 0 : 1).ThenBy(g => g.Key < 0 ? int.MaxValue + g.Key : g.Key))
+            {
+                _tabOrdinals.Add(g.Key);
+                _tabMembers[g.Key] = g.Select(m => m.Ordinal).Distinct().ToList();
+            }
+        }
+
+        List<int> MembersOf(int key) { List<int> l; return _tabMembers.TryGetValue(key, out l) ? l : new List<int> { key }; }
+
+        /// <summary>v14: the PB list of the shown blueprint, grouped by script (live PBs first, then the projected ones "in Projector X").</summary>
+        void FillPbs(BpEntry e, GridUpdateResult r)
+        {
+            _pbs.Rows.Clear();
+            var cands = r.Codes.SelectMany(c => c.Candidates).ToList();
+            foreach (var c in cands.OrderBy(x => r.Codes.FindIndex(k => k.Code == x.Code)).ThenBy(x => x.Projected ? 1 : 0).ThenBy(x => x.Pb))
+            {
+                var on = Edits.IsPbSelected(e.Path, c);
+                var note = !on && c.Why != null ? c.Why : on && !c.DefaultSelected ? "selected by you (not by default)" : !on && c.DefaultSelected ? "left out by you" : "";
+                var i = _pbs.Rows.Add(on, c.Code, "#" + c.Pb + " " + c.Name, c.Projected ? c.Where : "live", c.Reason + (c.Match == null ? " (100%)" : ""), note);
+                _pbs.Rows[i].Tag = c;
+            }
+            if (cands.Count == 0) _pbs.Rows.Add(false, "", r.Codes.Count == 0 ? (r.Message ?? "No script found on this blueprint.") : "No PB found for " + string.Join(", ", r.Codes.Select(c => c.Code)) + ".", "", "", "");
+            var sel = cands.Count(c => Edits.IsPbSelected(e.Path, c));
+            _pbNote.Text = Plural.N(sel, "PB") + " selected of " + cands.Count + " listed (tagged, exact and likely are selected; possible matches and projected copies of the ship's main grid are listed, not selected)"
+                + (r.NestedStripped > 0 ? " · will strip " + r.NestedText + " first (after the snapshot)" : "");
+        }
+
+        void TogglePb(int rowIndex)
+        {
+            var row = _pbs.Rows[rowIndex];
+            var c = row.Tag as PbCandidate;
+            var r = Shown_;
+            if (c == null || r == null || _shownDir == null) return;
+            var on = !Edits.IsPbSelected(_shownDir, c);
+            Edits.SelectPb(_shownDir, r.Codes.SelectMany(x => x.Candidates), c, on);
+            row.Cells["tick"].Value = on;
+            if (_pbs.IsHandleCreated) _pbs.InvalidateRow(rowIndex);
+            // the targets changed: read the preview again for this blueprint (its Custom Data rows follow the selected PBs)
+            _previews.Remove(_shownDir);
+            var e = T.FirstOrDefault(t => string.Equals(t.Path, _shownDir, StringComparison.OrdinalIgnoreCase));
+            if (e != null) Preview(e);
+        }
+
         GridUpdateResult Shown_ { get { GridUpdateResult r; return _shownDir != null && _previews.TryGetValue(_shownDir, out r) ? r : null; } }
 
         /// <summary>"Helm [FS] (12 filled)", "Helm [FS] (12 filled, 2 edited)".</summary>
         string TabTitle(int ordinal)
         {
             var r = Shown_;
-            var rows = r == null ? new List<CdMergeRow>() : r.Merge.Where(m => m.Ordinal == ordinal).ToList();
+            var members = MembersOf(ordinal);
+            var rows = r == null ? new List<CdMergeRow>() : r.Merge.Where(m => members.Contains(m.Ordinal)).ToList();
             if (rows.Count == 0) return "#" + ordinal;
-            var label = rows[0].Block ?? ("#" + ordinal);
-            if (rows[0].OnPb && label.IndexOf("[" + rows[0].Code + "]", StringComparison.OrdinalIgnoreCase) < 0) label += " [" + rows[0].Code + "]";
-            var edited = _shownDir == null ? 0 : Edits.CountOn(_shownDir, ordinal);
+            var own = rows.Where(m => m.Ordinal == ordinal).ToList();
+            var projected = rows.Where(m => m.Projected && m.Ordinal != ordinal).Select(m => m.Ordinal).Distinct().Count();
+            var first = own.Count > 0 ? own[0] : rows[0];
+            var label = own.Count > 0 ? (first.Block ?? ("#" + ordinal)) : first.Code + " in projectors";
+            if (own.Count > 0 && first.OnPb && label.IndexOf("[" + first.Code + "]", StringComparison.OrdinalIgnoreCase) < 0) label += " [" + first.Code + "]";
+            if (own.Count > 0 && projected > 0) label += " + " + projected + " in projectors";
+            var edited = _shownDir == null ? 0 : members.Sum(o => Edits.CountOn(_shownDir, o));
             return label + " (" + rows.Count(m => m.Fill) + " filled" + (edited > 0 ? ", " + edited + " edited" : "") + ")";
         }
 
@@ -402,7 +504,8 @@ namespace SEBlueprintOrganizer
             if (_merge.IsCurrentCellInEditMode) _merge.EndEdit();
             _merge.Rows.Clear();
             var ord = _tabOrdinals.Count > 1 && _tabs.SelectedIndex < _tabOrdinals.Count ? _tabOrdinals[_tabs.SelectedIndex] : (int?)null;
-            var rows = r.Merge.Where(m => ord == null || m.Ordinal == ord.Value).ToList();
+            var members = ord == null ? null : MembersOf(ord.Value);
+            var rows = r.Merge.Where(m => members == null || members.Contains(m.Ordinal)).ToList();
             var skipped = r.Codes.Where(c => c.RecipeSkipped).Select(c => c.Code).ToList();
             if (rows.Count == 0) { _merge.Rows.Add("", "", skipped.Count > 0 ? "Skipped: " + string.Join(", ", skipped) + " has no recipe.json (not an error)." : "No owned keys to merge.", "", "", "", ""); return; }
             foreach (var m in rows)

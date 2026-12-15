@@ -50,7 +50,10 @@ namespace SEBlueprintOrganizer.Core
             finally { bp.Release(); Mem.Release(); }
         }
 
-        public static List<ProjectorRow> List(BlueprintFile bp)
+        public static List<ProjectorRow> List(BlueprintFile bp) { return List(bp, true); }
+
+        /// <summary>v14: sizes false skips the XML size of each projection (Update scripts only needs which projections are nested).</summary>
+        public static List<ProjectorRow> List(BlueprintFile bp, bool sizes)
         {
             var res = new List<ProjectorRow>();
             foreach (var b in bp.AllBlocksWithGrid())
@@ -81,7 +84,7 @@ namespace SEBlueprintOrganizer.Core
                         row.ProjectedBlocks++;
                         if (Location.IsProjectorType(e.GetAttribute("type", BlueprintFile.XsiNs))) row.NestedProjectors++;
                     }
-                    row.Bytes += Size(c);
+                    if (sizes) row.Bytes += Size(c);
                 }
                 res.Add(row);
             }
@@ -100,6 +103,33 @@ namespace SEBlueprintOrganizer.Core
                 e.WriteTo(w);
             return cs.Count;
         }
+
+        /// <summary>v14: what stripping the nested projections did (or would do).</summary>
+        public class NestedStrip
+        {
+            /// <summary>Outermost nested projections removed (a projection inside a removed one goes with it).</summary>
+            public int Removed;
+            /// <summary>Every nested projector holding a projection, the inner ones included.</summary>
+            public int Nested;
+            public int Blocks;
+            public List<ProjectorRow> Rows = new List<ProjectorRow>();
+            public string Text { get { return Removed == 0 ? "no nested projections" : Plural.N(Removed, "nested projection") + (Nested > Removed ? " (" + Nested + " with the ones inside them)" : "") + ", " + Blocks.ToString("N0") + " projected blocks"; } }
+        }
+
+        /// <summary>
+        /// v14, Update scripts: removes the projections held by projectors that are themselves inside a projection, in memory only (the caller
+        /// saves after its snapshot). The same "nested" plan as Clear nested projections; first-level projections stay.
+        /// </summary>
+        public static NestedStrip StripNested(BlueprintFile bp, bool apply = true)
+        {
+            var rows = List(bp, false);
+            var plan = Plan(rows, ProjectionClean.Nested);
+            var s = new NestedStrip { Removed = plan.Count, Nested = rows.Count(r => r.HasProjection && r.Nested), Blocks = plan.Sum(r => r.ProjectedBlocks), Rows = plan };
+            if (apply) Remove(plan);
+            return s;
+        }
+
+        static void Remove(IEnumerable<ProjectorRow> plan) { foreach (var r in plan) foreach (var c in Containers(r.El)) c.ParentNode.RemoveChild(c); }
 
         /// <summary>Which projectors a clean would empty (only those that hold a projection).</summary>
         public static List<ProjectorRow> Plan(List<ProjectorRow> rows, ProjectionClean mode, ICollection<int> selected = null)
@@ -129,7 +159,7 @@ namespace SEBlueprintOrganizer.Core
                 int blocks = plan.Sum(r => r.ProjectedBlocks); long bytes = plan.Sum(r => r.Bytes);
                 var what = "clear " + plan.Count + " projection" + (plan.Count == 1 ? "" : "s") + " (" + string.Join(", ", plan.Select(r => "#" + r.Index + " '" + r.Name + "'" + (r.Nested ? " in " + r.Grid : ""))) + "; "
                            + blocks.ToString("N0") + " projected blocks, " + BlueprintIndex.FormatBytes(bytes) + ")";
-                foreach (var r in plan) foreach (var c in Containers(r.El)) c.ParentNode.RemoveChild(c);
+                Remove(plan);
                 expected = List(bp).Select(r => r.Signature).ToList();
                 return what;
             }, chk =>

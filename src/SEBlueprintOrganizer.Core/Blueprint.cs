@@ -20,6 +20,17 @@ namespace SEBlueprintOrganizer.Core
         public bool Projected;
         /// <summary>Position among all programmable blocks in the file (stable across reloads).</summary>
         public int Index;
+        /// <summary>v14: 0 = on a real grid, 1 = inside a projection, 2+ = inside a projection nested in another one.</summary>
+        public int Depth;
+        /// <summary>v14: name of the projector holding this PB's grid (null for a real grid).</summary>
+        public string Projector;
+        /// <summary>v14: the name of the grid the PB sits on (projected or not) and whether it is the blueprint's main grid (the first real grid).</summary>
+        public string GridName;
+        public bool OnMainGrid;
+        /// <summary>v14: "in Projector Bay" for a projected PB, "" for a live one.</summary>
+        public string Where { get { return Projected ? "in Projector " + Projector : ""; } }
+        /// <summary>v14: name plus " (in Projector Bay)" for a projected PB.</summary>
+        public string Label { get { return DisplayName + (Projected ? " (in Projector " + Projector + ")" : ""); } }
         public BlueprintFile Owner;
 
         public static readonly Regex StampRx = new Regex(@"^//\s*(?<code>[A-Za-z]{2,4})\s+(?<sha>[0-9a-f]{7,40}|nogit)\b(?<rest>.*)$");
@@ -162,6 +173,9 @@ namespace SEBlueprintOrganizer.Core
             return b;
         }
 
+        /// <summary>v14: lists the PBs again after the document changed (e.g. nested projections were removed in memory).</summary>
+        public void Rescan() { Scan(); }
+
         void Scan()
         {
             Pbs.Clear();
@@ -170,7 +184,11 @@ namespace SEBlueprintOrganizer.Core
             {
                 var t = blk.El.GetAttribute("type", XsiNs);
                 if (t == "MyObjectBuilder_MyProgrammableBlock" || t.EndsWith(":MyObjectBuilder_MyProgrammableBlock"))
-                    Pbs.Add(new PbBlock { El = blk.El, Grid = blk.Grid.Label, Projected = blk.Grid.Projected, Index = i++, Owner = this });
+                {
+                    int depth = 0;
+                    for (var g = blk.Grid; g != null && g.Projected; g = g.Parent) depth++;
+                    Pbs.Add(new PbBlock { El = blk.El, Grid = blk.Grid.Label, Projected = blk.Grid.Projected, Index = i++, Owner = this, Depth = depth, Projector = blk.Grid.Projector, GridName = blk.Grid.Name, OnMainGrid = !blk.Grid.Projected && blk.Grid.Index == 0 });
+                }
             }
         }
 
@@ -184,11 +202,13 @@ namespace SEBlueprintOrganizer.Core
         {
             var root = Doc.DocumentElement;
             if (root == null) yield break;
+            int gi = 0;
             foreach (XmlNode g in root.SelectNodes("//*[local-name()='CubeGrids']/*[local-name()='CubeGrid']"))
             {
                 var grid = g as XmlElement;
                 if (grid == null) continue;
-                foreach (var b in BlocksOf(grid, new GridCtx { Name = GridName(grid) })) yield return b;
+                foreach (var b in BlocksOf(grid, new GridCtx { Name = GridName(grid), Index = gi })) yield return b;
+                gi++;   // v14: real grids are numbered (0 = the main grid)
             }
         }
 
@@ -233,6 +253,8 @@ namespace SEBlueprintOrganizer.Core
         }
 
         public IEnumerable<XmlElement> AllBlocks() { return AllBlocksWithGrid().Select(k => k.El); }
+        /// <summary>v14: the display name of the first real grid (the main grid), null when there is none.</summary>
+        public string MainGridName { get { var g = Doc.DocumentElement == null ? null : Doc.DocumentElement.SelectSingleNode("//*[local-name()='CubeGrids']/*[local-name()='CubeGrid']") as XmlElement; return g == null ? null : GridName(g); } }
         public int GridCount { get { return Doc.SelectNodes("//*[local-name()='CubeGrids']/*[local-name()='CubeGrid']").Count; } }
 
         public byte[] Serialize()

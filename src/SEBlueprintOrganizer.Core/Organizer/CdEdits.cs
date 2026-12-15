@@ -24,6 +24,8 @@ namespace SEBlueprintOrganizer.Core
     {
         readonly Dictionary<string, Dictionary<string, CdOverride>> _byDir = new Dictionary<string, Dictionary<string, CdOverride>>(StringComparer.OrdinalIgnoreCase);
         readonly HashSet<string> _excluded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        /// <summary>v14: the PBs chosen per blueprint ("FS#3"); a blueprint without an entry keeps the default selection.</summary>
+        readonly Dictionary<string, HashSet<string>> _pbPicks = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
 
         public static string Norm(string dir) { return Path.GetFullPath(dir).TrimEnd('\\', '/'); }
         public static string KeyOf(CdMergeRow r) { return r.Ordinal + "|" + (r.Section ?? "").Trim().ToLowerInvariant() + "|" + (r.Key ?? "").Trim().ToLowerInvariant(); }
@@ -93,6 +95,45 @@ namespace SEBlueprintOrganizer.Core
         public bool IsSelected(string dir) { return !_excluded.Contains(Norm(dir)); }
         public void Select(string dir, bool selected) { if (selected) _excluded.Remove(Norm(dir)); else _excluded.Add(Norm(dir)); }
         public List<string> Selected(IEnumerable<string> dirs) { return dirs.Where(IsSelected).GroupBy(Norm, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList(); }   // a blueprint listed twice counts once
+
+        // ---------- v14: PBs per script ----------
+
+        /// <summary>Whether this candidate is selected now: the user's choice for the blueprint, else its default.</summary>
+        public bool IsPbSelected(string dir, PbCandidate c)
+        {
+            HashSet<string> s;
+            return _pbPicks.TryGetValue(Norm(dir), out s) ? s.Contains(c.Key) : c.DefaultSelected;
+        }
+
+        /// <summary>Selects or leaves out one PB; the first change copies the blueprint's current selection (all candidates of every script).</summary>
+        public void SelectPb(string dir, IEnumerable<PbCandidate> all, PbCandidate c, bool on)
+        {
+            var d = Norm(dir);
+            HashSet<string> s;
+            if (!_pbPicks.TryGetValue(d, out s)) _pbPicks[d] = s = new HashSet<string>(all.Where(x => x.Selected).Select(x => x.Key), StringComparer.OrdinalIgnoreCase);
+            if (on) s.Add(c.Key); else s.Remove(c.Key);
+        }
+
+        public bool HasPbPicks(string dir) { return _pbPicks.ContainsKey(Norm(dir)); }
+
+        /// <summary>For UpdateOptions.PbPicks: the selected blueprints whose PB choice was changed.</summary>
+        public Dictionary<string, List<string>> PbPicksForUpdate(IEnumerable<string> dirs)
+        {
+            var res = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var d in Selected(dirs)) { HashSet<string> s; if (_pbPicks.TryGetValue(Norm(d), out s)) res[Norm(d)] = s.OrderBy(x => x).ToList(); }
+            return res.Count == 0 ? null : res;
+        }
+
+        /// <summary>Drops the edits of rows that are no longer in the preview (a PB left out); returns how many.</summary>
+        public int Prune(string dir, IEnumerable<CdMergeRow> rows)
+        {
+            var m = MapOf(dir, false);
+            if (m == null) return 0;
+            var keep = new HashSet<string>(rows.Select(KeyOf), StringComparer.OrdinalIgnoreCase);
+            var gone = m.Keys.Where(k => !keep.Contains(k)).ToList();
+            foreach (var k in gone) m.Remove(k);
+            return gone.Count;
+        }
 
         /// <summary>Edits that cannot be written, in the selected blueprints only (a blueprint left out never blocks the update).</summary>
         public List<CdOverride> Invalid(IEnumerable<string> dirs) { return Selected(dirs).SelectMany(d => Of(d)).Where(x => x.Problem != null).ToList(); }
