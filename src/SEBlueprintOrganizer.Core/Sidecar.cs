@@ -96,6 +96,13 @@ namespace SEBlueprintOrganizer.Core
         [DataMember(Name = "familyOverride", Order = 11, EmitDefaultValue = false)] public string FamilyOverride;
         /// <summary>v12e: folders (relative to local, '/') of blueprints whose "Possible family" suggestion with this one was dismissed.</summary>
         [DataMember(Name = "dismissedFamilySuggestions", Order = 12, EmitDefaultValue = false)] public List<string> DismissedWith;
+        /// <summary>
+        /// v13: the FAMILY the user put this blueprint in: a user-made group of related but different builds ("Add to family…"). The app never sets it on its
+        /// own. A member is never offered as a near copy or a possible copy (exact copies and _1 / (2) name copies of a member still are). Null = in no family.
+        /// </summary>
+        [DataMember(Name = "userFamily", Order = 13, EmitDefaultValue = false)] public string UserFamily;
+        /// <summary>v13: "Keep separate" on a Possible copies row: folders (relative to local, '/') this blueprint is not a copy of. Only this blueprint's row is dismissed.</summary>
+        [DataMember(Name = "keptSeparateFrom", Order = 14, EmitDefaultValue = false)] public List<string> KeptSeparateFrom;
 
         public Sidecar() { Fix(); }
 
@@ -113,6 +120,12 @@ namespace SEBlueprintOrganizer.Core
                 LastPushed = d;
             }
             if (string.IsNullOrWhiteSpace(FamilyOverride)) FamilyOverride = null; else FamilyOverride = FamilyOverride.Trim();
+            if (string.IsNullOrWhiteSpace(UserFamily)) UserFamily = null; else UserFamily = UserFamily.Trim();
+            if (KeptSeparateFrom != null)
+            {
+                KeptSeparateFrom = KeptSeparateFrom.Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim().Replace('\\', '/')).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                if (KeptSeparateFrom.Count == 0) KeptSeparateFrom = null;
+            }
             if (DismissedWith != null)
             {
                 DismissedWith = DismissedWith.Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim().Replace('\\', '/')).Distinct(StringComparer.OrdinalIgnoreCase).ToList();

@@ -160,6 +160,72 @@ namespace SEBlueprintOrganizer.Core
             return n;
         }
 
+        // ---------- v13: user-made families ----------
+
+        /// <summary>
+        /// v13 "Add to family…": puts each blueprint in the user-made family (notes file "userFamily"; the folder is snapshotted first, and that snapshot is the
+        /// member's own persistent one). A member is never offered as a near / possible copy again. Returns what changed.
+        /// </summary>
+        public List<string> AddToFamily(BlueprintIndex index, IEnumerable<string> dirs, string family)
+        {
+            family = (family ?? "").Trim();
+            if (family.Length == 0) throw new ArgumentException("Give the family a name.");
+            var changed = new List<string>();
+            foreach (var d0 in dirs.ToList())
+            {
+                var dir = ResolveBlueprintDir(d0);
+                var sc = LoadOrNew(dir, Path.GetFileName(dir));
+                if (string.Equals(sc.UserFamily, family, StringComparison.Ordinal)) continue;
+                var was = sc.UserFamily;
+                sc.UserFamily = family;
+                SaveSidecar(dir, sc, "Before adding to family " + family, true);
+                changed.Add(Path.GetFileName(dir) + ": family " + family + (was != null ? " (was " + was + ")" : ""));
+            }
+            return changed;
+        }
+
+        /// <summary>v13 "Remove from family": clears the user-made family (snapshot first). The blueprint is a possible copy again.</summary>
+        public List<string> RemoveFromFamily(BlueprintIndex index, IEnumerable<string> dirs)
+        {
+            var changed = new List<string>();
+            foreach (var d0 in dirs.ToList())
+            {
+                var dir = ResolveBlueprintDir(d0);
+                string err;
+                var sc = Sidecar.TryLoad(dir, out err);
+                if (err != null) throw new InvalidDataException(err);
+                if (sc == null || sc.UserFamily == null) continue;
+                var was = sc.UserFamily;
+                sc.UserFamily = null;
+                SaveSidecar(dir, sc, "Before removing from family " + was, true);
+                changed.Add(Path.GetFileName(dir) + ": no longer in family " + was);
+            }
+            return changed;
+        }
+
+        /// <summary>
+        /// v13 "Keep separate" on one Possible copies row: the blueprint's notes file lists the other blueprints of the group (keptSeparateFrom), so only this row
+        /// leaves the group. Snapshot first. Returns true when the notes file changed.
+        /// </summary>
+        public bool KeepSeparate(BlueprintIndex index, BpEntry row, IEnumerable<BpEntry> others)
+        {
+            var sc = LoadOrNew(row.Path, row.Name);
+            var list = sc.KeptSeparateFrom ?? new List<string>();
+            var before = list.Count;
+            var mine = (row.RelPath ?? LibraryScan.RelPath(BlueprintsDir, row.Path)).Replace('\\', '/');
+            foreach (var o in others)
+            {
+                if (o == null || string.Equals(o.Path, row.Path, StringComparison.OrdinalIgnoreCase)) continue;
+                var rel = (o.RelPath ?? LibraryScan.RelPath(BlueprintsDir, o.Path)).Replace('\\', '/');
+                if (string.Equals(rel, mine, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!list.Any(x => string.Equals(x, rel, StringComparison.OrdinalIgnoreCase))) list.Add(rel);
+            }
+            if (list.Count == before) return false;
+            sc.KeptSeparateFrom = list;
+            SaveSidecar(row.Path, sc, "Before keeping separate from possible copies", true);
+            return true;
+        }
+
         /// <summary>Adds (or removes) a tag on every blueprint of a family, creating notes files where needed.</summary>
         public int TagFamily(BlueprintIndex index, string family, string addTag, string removeTag)
         {
@@ -191,7 +257,7 @@ namespace SEBlueprintOrganizer.Core
             {
                 // the newest snapshot of this blueprint that holds a notes file
                 var name = Path.GetFileName(dir);
-                foreach (var s in History.List().Where(s => string.Equals(s.Blueprint, name, StringComparison.OrdinalIgnoreCase)).Take(10))
+                foreach (var s in History.List().Concat(History.ListBin()).Where(s => string.Equals(s.Blueprint, name, StringComparison.OrdinalIgnoreCase)).OrderByDescending(s => s.Created, StringComparer.Ordinal).Take(10))   // v13: the recycle bin too
                 {
                     string t = null;
                     try { t = History.ReadText(s, Sidecar.FileName); } catch (Exception ex) { Log.Warn("could not read " + s.Id + ": " + ex.Message); }

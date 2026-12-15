@@ -4,7 +4,7 @@ using System.Linq;
 
 namespace SEBlueprintOrganizer.Core
 {
-    public enum DupKind { None, Baseline, Exact, Near, Older, Part, Docked }
+    public enum DupKind { None, Baseline, Exact, Near, Older, Part, Docked, InFamily }
 
     /// <summary>One blueprint in the Duplicates tab: where it is listed and what it is there.</summary>
     public class DupRow
@@ -28,6 +28,8 @@ namespace SEBlueprintOrganizer.Core
         public PartLink PartOf;
         /// <summary>v12b: a ship or piece inside a much bigger build of another family ("Docked in X"). Stays in its own family, never selected, never offered for deletion.</summary>
         public bool IsDocked { get { return Kind == DupKind.Docked; } }
+        /// <summary>v13: a near match that is a member of a user-made family: a related build, never offered for deletion (no check box).</summary>
+        public bool IsInFamily { get { return Kind == DupKind.InFamily; } }
         /// <summary>v12b: the full blueprint, listed here next to a part / docked row that belongs to it (it is listed in its own family too). Kept, never selected.</summary>
         public bool Companion;
         /// <summary>v11: set when the family is not the one the name gives (the blueprint was grouped by grid identity); see <see cref="FamilyPlacement.Note"/>.</summary>
@@ -125,6 +127,20 @@ namespace SEBlueprintOrganizer.Core
             foreach (var f in res) PreferWholeAsBaseline(f, parts);
             foreach (var f in res) MarkKeptAndOlder(f, all, parts);
             foreach (var f in res) AddWholeCompanions(f, parts, famOf);
+            // v13: a member of a user-made family is never a near copy (an exact copy, or an _1 / (2) name copy of another member, still is)
+            var ufams = UserFamilies.Build(all);
+            if (ufams.Count > 0)
+            {
+                foreach (var f in res)
+                    foreach (var r in f.Rows.Where(x => x.Kind == DupKind.Near))
+                    {
+                        var why = UserFamilies.OptOutReason(r.E, ufams);
+                        if (why == null) continue;
+                        r.Kind = DupKind.InFamily;
+                        r.Why = why + ": a related build, not offered as a near copy (exact copies and _1 / (2) copies of a member still are)";
+                    }
+                res = res.Where(f => f.Rows.Any(r => r.IsDuplicate || r.IsPart || r.IsDocked)).ToList();
+            }
             return res;
         }
 

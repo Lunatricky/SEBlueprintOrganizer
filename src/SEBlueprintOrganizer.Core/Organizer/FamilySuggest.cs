@@ -176,6 +176,36 @@ namespace SEBlueprintOrganizer.Core
 
         static string Rel(string p) { return (p ?? "").Replace('\\', '/').Trim('/').ToLowerInvariant(); }
 
+        /// <summary>v13: the sizes of the name-related groups the last <see cref="Find"/> had to split (they were bigger than <see cref="MaxComponent"/>).</summary>
+        public static List<int> LastSplit = new List<int>();
+
+        /// <summary>
+        /// v13: splits a name-related group that is too big to compare pair by pair (more than <paramref name="max"/> families, e.g. warthog / beluga / pike /
+        /// magnum / portum in one chain of names) into pieces by name: the first word of the stem, then the first two, then three words; what is still too big
+        /// after that is cut into pieces of <paramref name="max"/> in name order. Each piece is then grouped as usual.
+        /// </summary>
+        public static List<List<int>> SplitByName(IList<int> ids, Func<int, string> nameOf, int max)
+        {
+            var res = new List<List<int>>();
+            SplitByName(ids.ToList(), nameOf, max, 1, res);
+            return res;
+        }
+
+        static void SplitByName(List<int> ids, Func<int, string> nameOf, int max, int words, List<List<int>> res)
+        {
+            if (ids.Count <= max) { res.Add(ids); return; }
+            if (words > 3)
+            {
+                var ordered = ids.OrderBy(i => Stem(nameOf(i)), StringComparer.Ordinal).ThenBy(i => i).ToList();
+                for (int k = 0; k < ordered.Count; k += max) res.Add(ordered.Skip(k).Take(max).ToList());
+                Log.Info("Possible copies: a group of " + ids.Count + " related names (\"" + Stem(nameOf(ordered[0])) + "\" …) was cut into pieces of " + max);
+                return;
+            }
+            var groups = ids.GroupBy(i => string.Join(" ", Stem(nameOf(i)).Split(' ').Take(words)), StringComparer.Ordinal).ToList();
+            if (groups.Count == 1) { SplitByName(ids, nameOf, max, words + 1, res); return; }
+            foreach (var g in groups) SplitByName(g.ToList(), nameOf, max, words + 1, res);
+        }
+
         class Fam { public KeptFamily F; public BpEntry Rep; public List<string> Stems; public int Index; }
 
         /// <summary>The "Possible family" suggestions of a library: biggest group first.</summary>
@@ -221,9 +251,11 @@ namespace SEBlueprintOrganizer.Core
                         if (related.Contains(key) || isDismissed(i, j)) continue;
                         if (fams[i].Stems.Any(s1 => fams[j].Stems.Any(s2 => StemsMatch(s1, s2)))) { related.Add(key); parent[find(i)] = find(j); }
                     }
-            foreach (var comp in Enumerable.Range(0, fams.Count).GroupBy(find).Where(g => g.Count() > 1 && g.Count() <= MaxComponent))
+            // v13: a name-related group bigger than MaxComponent is split by name (first word of the stem, then two, then three) instead of skipped
+            var comps = Enumerable.Range(0, fams.Count).GroupBy(find).Where(g => g.Count() > 1).Select(g => g.ToList()).ToList();
+            LastSplit = comps.Where(c => c.Count > MaxComponent).Select(c => c.Count).ToList();
+            foreach (var ids in comps.SelectMany(c => SplitByName(c, i => fams[i].F.Name, MaxComponent)).Where(p => p.Count > 1))
             {
-                var ids = comp.ToList();
                 var sim = new Dictionary<long, double>();
                 Func<int, int, double> S = (i, j) =>
                 {

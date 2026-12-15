@@ -464,12 +464,15 @@ namespace SEBlueprintOrganizer.Core
             return n;
         }
 
-        /// <summary>Deletes a blueprint folder after a snapshot. No guards: canonical, source and last-of-family blueprints can be deleted.</summary>
+        /// <summary>
+        /// v13 Kill: compresses the blueprint folder into the recycle bin (Blueprints\.history\.bin, restorable for 30 days), then deletes the folder. No guards:
+        /// canonical, source and last-of-family blueprints can be killed.
+        /// </summary>
         public static SnapshotInfo Delete(HistoryStore h, string dir, string family = null)
         {
-            var snap = h.Snapshot(dir, "Before delete of " + Path.GetFileName(dir.TrimEnd('\\', '/')), family);
+            var snap = h.SnapshotToBin(dir, "Before delete of " + Path.GetFileName(dir.TrimEnd('\\', '/')), family);
             Directory.Delete(dir, true);
-            Log.Info("Deleted " + dir + " (snapshot " + snap.Id + ")");
+            Log.Info("Killed " + dir + " (recycle bin " + snap.Id + ", expires " + snap.Expires + ")");
             return snap;
         }
     }

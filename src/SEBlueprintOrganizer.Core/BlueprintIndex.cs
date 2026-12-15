@@ -105,6 +105,10 @@ namespace SEBlueprintOrganizer.Core
         public string AutoFamily;
         /// <summary>v12e: folders (relative to local) whose "Possible family" suggestion with this blueprint was dismissed.</summary>
         public List<string> DismissedWith;
+        /// <summary>v13: the user-made family (notes file "userFamily"); null = in no family. See <see cref="UserFamilies"/>.</summary>
+        public string UserFamily;
+        /// <summary>v13: folders this blueprint was "kept separate" from on the Possible copies list.</summary>
+        public List<string> KeptSeparateFrom;
         public bool Canonical;
         public string Version, Source, Notes;
         public List<string> Tags = new List<string>();
@@ -281,7 +285,7 @@ namespace SEBlueprintOrganizer.Core
                     if (old.TryGetValue(dir, out cached) && cached.SbcTicks == sbc.LastWriteTimeUtc.Ticks && cached.SbcSize == sbc.Length && cached.SigsCurrent)
                     {
                         var e = cached.Clone();
-                        e.CreatedTicks = Directory.GetCreationTimeUtc(dir).Ticks;
+                        e.CreatedTicks = CreatedTicksOf(dir, sbc);
                         e.FolderBytes = FolderBytes(dir);
                         result[dir] = e; st.Reused++;
                     }
@@ -386,7 +390,7 @@ namespace SEBlueprintOrganizer.Core
             foreach (var e in list)
             {
                 e.HasSidecar = false; e.SidecarError = null; e.Family = null; e.FamilyFromSidecar = false; e.Canonical = false;
-                e.FamilyOverride = null; e.AutoFamily = null; e.DismissedWith = null;
+                e.FamilyOverride = null; e.AutoFamily = null; e.DismissedWith = null; e.UserFamily = null; e.KeptSeparateFrom = null;
                 e.Version = e.Source = e.Notes = null; e.Tags = new List<string>(); e.SidecarScripts = new List<string>(); e.Sidecar = null;
                 var p = Sidecar.PathIn(e.Path);
                 try
@@ -401,6 +405,8 @@ namespace SEBlueprintOrganizer.Core
                         if (!string.IsNullOrWhiteSpace(sc.Family)) { e.Family = sc.Family.Trim(); e.FamilyFromSidecar = true; }
                         if (!string.IsNullOrWhiteSpace(sc.FamilyOverride)) e.FamilyOverride = sc.FamilyOverride.Trim();
                         if (sc.DismissedWith != null) e.DismissedWith = new List<string>(sc.DismissedWith);
+                        if (!string.IsNullOrWhiteSpace(sc.UserFamily)) e.UserFamily = sc.UserFamily.Trim();
+                        if (sc.KeptSeparateFrom != null) e.KeptSeparateFrom = new List<string>(sc.KeptSeparateFrom);
                         e.Canonical = sc.Canonical; e.Version = sc.Version; e.Source = sc.Source; e.Notes = sc.Notes;
                         e.Tags = new List<string>(sc.Tags); e.SidecarScripts = new List<string>(sc.Scripts);
                     }
@@ -456,6 +462,29 @@ namespace SEBlueprintOrganizer.Core
             return n;
         }
 
+        /// <summary>
+        /// v13: the Created date of a blueprint (UTC ticks): the oldest of the folder's creation time, bp.sbc's creation time and bp.sbc's last write time.
+        /// Unzipping or copying gives the folder and bp.sbc a new creation time but keeps bp.sbc's original modified time, so the oldest one is the real date.
+        /// Newest / Keep newest still use bp.sbc's last write time (<see cref="BpEntry.SbcTicks"/>).
+        /// </summary>
+        public static long CreatedTicksOf(string dir, FileInfo sbc)
+        {
+            long best = long.MaxValue;
+            try { var t = Directory.GetCreationTimeUtc(dir).Ticks; if (t > 0 && t < best) best = t; } catch { }
+            try
+            {
+                if (sbc == null) sbc = new FileInfo(System.IO.Path.Combine(dir, "bp.sbc"));
+                sbc.Refresh();
+                if (sbc.Exists)
+                {
+                    var c = sbc.CreationTimeUtc.Ticks; if (c > 0 && c < best) best = c;
+                    var w = sbc.LastWriteTimeUtc.Ticks; if (w > 0 && w < best) best = w;
+                }
+            }
+            catch { }
+            return best == long.MaxValue ? 0 : best;
+        }
+
         /// <summary>Streams one bp.sbc (gunzipping if needed) and collects grid size, counts and programmable blocks.</summary>
         public static BpEntry Parse(string dir)
         {
@@ -464,7 +493,7 @@ namespace SEBlueprintOrganizer.Core
             var e = new BpEntry
             {
                 Name = System.IO.Path.GetFileName(dir), Path = dir, SbcTicks = sbc.LastWriteTimeUtc.Ticks, SbcSize = sbc.Length,
-                CreatedTicks = Directory.GetCreationTimeUtc(dir).Ticks, FolderBytes = FolderBytes(dir), GridSize = "", Pbs = new List<BpPb>(),
+                CreatedTicks = CreatedTicksOf(dir, sbc), FolderBytes = FolderBytes(dir), GridSize = "", Pbs = new List<BpPb>(),
             };
             try
             {

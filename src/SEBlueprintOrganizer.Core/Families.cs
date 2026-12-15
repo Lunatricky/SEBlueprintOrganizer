@@ -83,6 +83,9 @@ namespace SEBlueprintOrganizer.Core
             if (e.Canonical) return "canonical";
             var users = all.Where(o => o != e && o.HasSidecar && string.Equals(o.Source, e.Name, StringComparison.OrdinalIgnoreCase)).Select(o => o.Name).ToList();
             if (users.Count > 0) return "source of " + string.Join(", ", users.Take(3)) + (users.Count > 3 ? " …" : "");
+            // v13: a member of a user-made family is a related build, not an older copy (an _1 / (2) name copy of another member still is)
+            var fam = UserFamilies.OptOutReason(e, all);
+            if (fam != null) return fam;
             return null;
         }
 
@@ -212,42 +215,43 @@ namespace SEBlueprintOrganizer.Core
                     var dir = Path.GetFullPath(e.Path).TrimEnd('\\', '/');
                     if (!dir.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException(e.Name + " is not in " + root + "; not deleting");
                     if (!Directory.Exists(dir)) { Log.Warn(e.Name + ": already gone"); if (result != null) { result.Items[bi].State = BatchItemState.Skipped; result.Items[bi].Message = "already gone"; } continue; }
-                    if (progress != null) progress("snapshot " + e.Name + "\u2026");
-                    var snap = History.Snapshot(dir, DeleteTrigger(e.Name), e.Family, null, batch);
+                    if (progress != null) progress("recycle bin " + e.Name + "\u2026");
+                    var snap = History.SnapshotToBin(dir, DeleteTrigger(e.Name), e.Family);   // v13 Kill: into the recycle bin (30 days), then delete
                     batch.Add(snap.Id);
                     Directory.Delete(dir, true);
                     var rec = new DeletedRecord
                     {
                         Name = e.Name, Path = dir, Zip = snap.ArchivePath, SnapshotId = snap.Id, Family = snap.Family, Bytes = snap.OriginalBytes, ZipBytes = snap.PackedBytes, Files = snap.Files,
-                        DeletedAt = snap.Created, ExpiresAt = null,
+                        DeletedAt = snap.Created, ExpiresAt = snap.Expires,
                     };
                     done.Add(rec);
                     if (result != null) { result.Items[bi].State = BatchItemState.Done; result.Items[bi].Message = "snapshot " + snap.Id; }
-                    Log.Info("deleted blueprint " + e.Name + " (" + BlueprintIndex.FormatBytes(rec.Bytes) + "); snapshot " + snap.Id);
+                    Log.Info("killed blueprint " + e.Name + " (" + BlueprintIndex.FormatBytes(rec.Bytes) + "); recycle bin " + snap.Id + " until " + snap.Expires);
                 }
             }
             finally { Mem.Release(); }
             return done;
         }
 
-        /// <summary>Deleted blueprints that can be put back: the delete snapshots in .history, newest first.</summary>
+        /// <summary>Deleted (killed) blueprints that can be put back: v13 the recycle bin entries, then the older delete snapshots in .history, newest first.</summary>
         public List<DeletedRecord> DeletedList()
         {
             var res = new List<DeletedRecord>();
-            foreach (var s in History.List().Where(s => (s.Trigger ?? "").StartsWith("Before delete of ", StringComparison.Ordinal)))
+            foreach (var s in History.ListBin().Concat(History.List().Where(s => (s.Trigger ?? "").StartsWith("Before delete of ", StringComparison.Ordinal))))
                 res.Add(new DeletedRecord
                 {
                     Name = s.Blueprint, Path = LibraryScan.FullPath(BlueprintsDir, string.IsNullOrEmpty(s.RelPath) ? s.Blueprint : s.RelPath), Zip = s.ArchivePath, SnapshotId = s.Id,
-                    Family = s.Family, Bytes = s.OriginalBytes, ZipBytes = s.PackedBytes, Files = s.Files, DeletedAt = s.Created,
+                    Family = s.Family, Bytes = s.OriginalBytes, ZipBytes = s.PackedBytes, Files = s.Files, DeletedAt = s.Created, ExpiresAt = s.Expires,
                 });
-            return res;
+            return res.OrderByDescending(r => r.DeletedAt, StringComparer.Ordinal).ToList();
         }
 
         /// <summary>Puts a deleted blueprint back (never over an existing folder): the newest delete snapshot of that name or id in .history. The snapshot is kept.</summary>
         public string RestoreDeleted(string nameOrId)
         {
             var arg = (nameOrId ?? "").Trim();
-            var rec = DeletedList().FirstOrDefault(r => string.Equals(r.Name, arg, StringComparison.OrdinalIgnoreCase) || string.Equals(r.SnapshotId, arg.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase) || string.Equals(Path.GetFileName(r.Zip), arg, StringComparison.OrdinalIgnoreCase));
+            var rec = DeletedList().FirstOrDefault(r => string.Equals(r.Name, arg, StringComparison.OrdinalIgnoreCase) || string.Equals(r.SnapshotId, arg.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase) || string.Equals(Path.GetFileName(r.Zip), arg, StringComparison.OrdinalIgnoreCase)
+                || (arg.Length > 0 && r.Path != null && r.Path.Replace('\\', '/').EndsWith("/" + arg.Replace('\\', '/').Trim('/'), StringComparison.OrdinalIgnoreCase)));   // v13: also the folder path (Ships/Name); newest first
             if (rec == null) throw new FileNotFoundException("No deleted blueprint '" + nameOrId + "' in " + History.Root);
             var s = History.Find(rec.SnapshotId);
             if (s == null) throw new FileNotFoundException("Snapshot is gone: " + rec.SnapshotId);

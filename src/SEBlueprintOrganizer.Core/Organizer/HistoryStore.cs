@@ -42,8 +42,21 @@ namespace SEBlueprintOrganizer.Core
         [DataMember(Name = "packedBytes", Order = 9)] public long PackedBytes;
         [DataMember(Name = "files", Order = 10)] public int Files;
         [DataMember(Name = "ownedCustomData", Order = 11, EmitDefaultValue = false)] public List<SavedSection> OwnedCustomData;
+        /// <summary>v13: recycle bin only: when the bin entry is purged (ISO 8601 UTC; the kill time + 30 days).</summary>
+        [DataMember(Name = "expires", Order = 12, EmitDefaultValue = false)] public string Expires;
 
         public string ArchivePath, MetaPath;
+        /// <summary>v13: a killed blueprint in the recycle bin (Blueprints\.history\.bin).</summary>
+        public bool InBin { get { return Id != null && Id.StartsWith(HistoryStore.BinFolder + "/", StringComparison.OrdinalIgnoreCase); } }
+        /// <summary>v13: the bin expiry in UTC; null when not set.</summary>
+        public DateTime? ExpiresUtc
+        {
+            get
+            {
+                DateTime t;
+                return !string.IsNullOrEmpty(Expires) && DateTime.TryParse(Expires, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out t) ? t : (DateTime?)null;
+            }
+        }
 
         public DateTime CreatedLocal
         {
@@ -81,6 +94,11 @@ namespace SEBlueprintOrganizer.Core
         public Func<string, KeptFamily> KeptLookup;
 
         static readonly object Gate = new object();
+
+        /// <summary>v13: the recycle bin folder under the store: killed blueprints, kept <see cref="BinDays"/> days after the kill. The family retention never sees it.</summary>
+        public const string BinFolder = ".bin";
+        public const int BinDays = 30;
+        public string BinRoot { get { return Path.Combine(Root, BinFolder); } }
 
         public HistoryStore(string root, string localRoot, int keepPerFamily = 2, string format = "auto", string sevenZipExe = null)
         {
@@ -168,29 +186,13 @@ namespace SEBlueprintOrganizer.Core
             lock (Gate)
             {
                 var famDir = Path.Combine(Root, SafeName(family));
-                Directory.CreateDirectory(famDir);
                 var name = string.IsNullOrWhiteSpace(blueprintName) ? Path.GetFileName(dir) : blueprintName;
-                var stem = (createdUtc.HasValue ? createdUtc.Value.ToLocalTime() : DateTime.Now).ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture) + "_" + SafeName(name);
-                var ext = Uses7z ? ".7z" : ".zip";
-                var archive = Path.Combine(famDir, stem + ext);
-                for (int i = 2; File.Exists(archive); i++) archive = Path.Combine(famDir, stem + "-" + i + ext);
-                stem = Path.GetFileNameWithoutExtension(archive);
-                var files = new DirectoryInfo(dir).GetFiles("*", SearchOption.AllDirectories);
-                long orig = files.Sum(f => f.Length);
-                var tmp = archive + ".tmp";
-                if (File.Exists(tmp)) File.Delete(tmp);
-                try
-                {
-                    if (Uses7z) Run7z("a -t7z -mx=5 -bd -y \"" + tmp + "\" *", dir, "-t7z needs the temp name", true);
-                    else ZipFile.CreateFromDirectory(dir, tmp, CompressionLevel.Optimal, false);
-                    VerifyArchive(tmp, files.Length, dir);
-                    File.Move(tmp, archive);
-                }
-                catch { try { if (File.Exists(tmp)) File.Delete(tmp); } catch { } throw; }
+                string stem; int fileCount; long orig;
+                var archive = Pack(dir, famDir, name, createdUtc, out stem, out fileCount, out orig);
                 var info = new SnapshotInfo
                 {
                     Id = SafeName(family) + "/" + stem, Family = family, Blueprint = name, RelPath = relPath ?? LibraryScan.RelPath(LocalRoot, dir), Trigger = trigger ?? "",
-                    Created = createdUtc.HasValue ? createdUtc.Value.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture) : Sidecar.NowIso(), Format = Uses7z ? "7z" : "zip", OriginalBytes = orig, PackedBytes = new FileInfo(archive).Length, Files = files.Length,
+                    Created = createdUtc.HasValue ? createdUtc.Value.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture) : Sidecar.NowIso(), Format = Uses7z ? "7z" : "zip", OriginalBytes = orig, PackedBytes = new FileInfo(archive).Length, Files = fileCount,
                     OwnedCustomData = owned != null && owned.Count > 0 ? owned : null, ArchivePath = archive, MetaPath = Path.Combine(famDir, stem + ".json"),
                 };
                 WriteMeta(info);
@@ -198,6 +200,132 @@ namespace SEBlueprintOrganizer.Core
                 var protect = new HashSet<string>(protectIds ?? new string[0], StringComparer.OrdinalIgnoreCase) { info.Id };
                 Prune(family, protect, info.RelPath);
                 return info;
+            }
+        }
+
+        /// <summary>Compresses a blueprint folder into <paramref name="folder"/> (checked archive, written under a temp name first). Returns the archive path.</summary>
+        string Pack(string dir, string folder, string name, DateTime? createdUtc, out string stem, out int fileCount, out long orig)
+        {
+            Directory.CreateDirectory(folder);
+            stem = (createdUtc.HasValue ? createdUtc.Value.ToLocalTime() : DateTime.Now).ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture) + "_" + SafeName(name);
+            var ext = Uses7z ? ".7z" : ".zip";
+            var archive = Path.Combine(folder, stem + ext);
+            for (int i = 2; File.Exists(archive) || File.Exists(Path.Combine(folder, Path.GetFileNameWithoutExtension(archive) + ".json")); i++) archive = Path.Combine(folder, stem + "-" + i + ext);
+            stem = Path.GetFileNameWithoutExtension(archive);
+            var files = new DirectoryInfo(dir).GetFiles("*", SearchOption.AllDirectories);
+            fileCount = files.Length;
+            orig = files.Sum(f => f.Length);
+            var tmp = archive + ".tmp";
+            if (File.Exists(tmp)) File.Delete(tmp);
+            try
+            {
+                if (Uses7z) Run7z("a -t7z -mx=5 -bd -y \"" + tmp + "\" *", dir, "-t7z needs the temp name", true);
+                else ZipFile.CreateFromDirectory(dir, tmp, CompressionLevel.Optimal, false);
+                VerifyArchive(tmp, files.Length, dir);
+                File.Move(tmp, archive);
+            }
+            catch { try { if (File.Exists(tmp)) File.Delete(tmp); } catch { } throw; }
+            return archive;
+        }
+
+        // ---------- v13: recycle bin ----------
+
+        /// <summary>
+        /// v13 Kill: compresses the blueprint folder into the recycle bin (Blueprints\.history\.bin, the same format as every snapshot) with an expiry of
+        /// <paramref name="days"/> days after <paramref name="killedUtc"/>. No family retention applies to the bin; <see cref="PurgeBin"/> removes expired entries.
+        /// The caller deletes the folder afterwards.
+        /// </summary>
+        public SnapshotInfo SnapshotToBin(string dir, string trigger, string family = null, DateTime? killedUtc = null, int days = BinDays)
+        {
+            dir = Path.GetFullPath(dir).TrimEnd('\\', '/');
+            if (!File.Exists(Path.Combine(dir, "bp.sbc"))) throw new FileNotFoundException("no bp.sbc in " + dir);
+            if (dir.StartsWith(Root + "\\", StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("cannot snapshot a folder inside the history store");
+            family = string.IsNullOrWhiteSpace(family) ? (FamilyOf != null ? FamilyOf(dir) : null) : family;
+            if (string.IsNullOrWhiteSpace(family)) family = DefaultFamily(dir);
+            var killed = (killedUtc ?? DateTime.UtcNow).ToUniversalTime();
+            lock (Gate)
+            {
+                var name = Path.GetFileName(dir);
+                string stem; int fileCount; long orig;
+                var archive = Pack(dir, BinRoot, name, killed, out stem, out fileCount, out orig);
+                var info = new SnapshotInfo
+                {
+                    Id = BinFolder + "/" + stem, Family = family, Blueprint = name, RelPath = LibraryScan.RelPath(LocalRoot, dir), Trigger = trigger ?? "",
+                    Created = killed.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture), Format = Uses7z ? "7z" : "zip", OriginalBytes = orig,
+                    PackedBytes = new FileInfo(archive).Length, Files = fileCount, ArchivePath = archive, MetaPath = Path.Combine(BinRoot, stem + ".json"),
+                    Expires = killed.AddDays(days).ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
+                };
+                WriteMeta(info);
+                Log.Info("Recycle bin: " + info.Id + " (" + trigger + "): " + BlueprintIndex.FormatBytes(orig) + " -> " + BlueprintIndex.FormatBytes(info.PackedBytes) + " " + FormatText + ", expires " + info.Expires);
+                return info;
+            }
+        }
+
+        /// <summary>v13: the recycle bin entries, newest kill first.</summary>
+        public List<SnapshotInfo> ListBin()
+        {
+            var res = new List<SnapshotInfo>();
+            if (!Directory.Exists(BinRoot)) return res;
+            foreach (var m in Directory.EnumerateFiles(BinRoot, "*.json"))
+            {
+                var i = ReadMeta(m);
+                if (i != null) res.Add(i);
+            }
+            return res.OrderByDescending(i => i.Created, StringComparer.Ordinal).ThenByDescending(i => i.Id, StringComparer.Ordinal).ToList();
+        }
+
+        /// <summary>
+        /// v13: removes the bin entries whose expiry is at or before <paramref name="nowUtc"/> (an entry without an expiry gets kill time + 30 days). Every purge
+        /// is logged. Returns what was purged. Called when the app starts (it is not always running) and while it runs.
+        /// </summary>
+        public List<SnapshotInfo> PurgeBin(DateTime nowUtc)
+        {
+            var purged = new List<SnapshotInfo>();
+            lock (Gate)
+            {
+                foreach (var s in ListBin())
+                {
+                    var exp = s.ExpiresUtc;
+                    if (exp == null) { DateTime k; if (DateTime.TryParse(s.Created, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out k)) exp = k.AddDays(BinDays); }
+                    if (exp == null || exp.Value > nowUtc.ToUniversalTime()) continue;
+                    try
+                    {
+                        if (s.ArchivePath != null && File.Exists(s.ArchivePath)) File.Delete(s.ArchivePath);
+                        if (File.Exists(s.MetaPath)) File.Delete(s.MetaPath);
+                        purged.Add(s);
+                        Log.Info("Recycle bin: purged " + s.Id + " (" + (s.RelPath ?? s.Blueprint) + ", killed " + s.Created + ", expired " + exp.Value.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture) + ", " + BlueprintIndex.FormatBytes(s.PackedBytes) + ")");
+                    }
+                    catch (Exception ex) { Log.Warn("Recycle bin: could not purge " + s.Id + ": " + ex.Message); }
+                }
+            }
+            if (purged.Count > 0) Log.Info("Recycle bin: " + purged.Count + " expired entr" + (purged.Count == 1 ? "y" : "ies") + " purged");
+            return purged;
+        }
+
+        /// <summary>
+        /// v13 migration: moves an existing snapshot (an old "Before delete of" one in a family folder) into the recycle bin with the given expiry. The archive
+        /// and its .json move; nothing is unpacked. Logged. Returns the bin entry.
+        /// </summary>
+        public SnapshotInfo MoveToBin(SnapshotInfo s, DateTime expiresUtc)
+        {
+            if (s == null || s.InBin) return s;
+            lock (Gate)
+            {
+                Directory.CreateDirectory(BinRoot);
+                var stem = Path.GetFileNameWithoutExtension(s.ArchivePath);
+                var ext = Path.GetExtension(s.ArchivePath);
+                var target = Path.Combine(BinRoot, stem + ext);
+                for (int i = 2; File.Exists(target) || File.Exists(Path.Combine(BinRoot, Path.GetFileNameWithoutExtension(target) + ".json")); i++) target = Path.Combine(BinRoot, stem + "-" + i + ext);
+                File.Move(s.ArchivePath, target);
+                var oldMeta = s.MetaPath; var oldId = s.Id;
+                s.ArchivePath = target;
+                s.MetaPath = Path.Combine(BinRoot, Path.GetFileNameWithoutExtension(target) + ".json");
+                s.Id = BinFolder + "/" + Path.GetFileNameWithoutExtension(target);
+                s.Expires = expiresUtc.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
+                WriteMeta(s);
+                try { File.Delete(oldMeta); } catch { }
+                Log.Info("Recycle bin: moved " + oldId + " -> " + s.Id + ", expires " + s.Expires);
+                return s;
             }
         }
 
@@ -282,8 +410,9 @@ namespace SEBlueprintOrganizer.Core
         {
             if (string.IsNullOrWhiteSpace(id)) return null;
             id = id.Replace('\\', '/').Trim();
-            return List().FirstOrDefault(i => string.Equals(i.Id, id, StringComparison.OrdinalIgnoreCase))
-                ?? List().FirstOrDefault(i => string.Equals(Path.GetFileNameWithoutExtension(i.ArchivePath), id, StringComparison.OrdinalIgnoreCase));
+            var all = List().Concat(ListBin()).ToList();   // v13: the recycle bin too
+            return all.FirstOrDefault(i => string.Equals(i.Id, id, StringComparison.OrdinalIgnoreCase))
+                ?? all.FirstOrDefault(i => string.Equals(Path.GetFileNameWithoutExtension(i.ArchivePath), id, StringComparison.OrdinalIgnoreCase));
         }
 
         static string NormRel(string rel) { return (rel ?? "").Replace('\\', '/').Trim('/'); }
@@ -397,6 +526,13 @@ namespace SEBlueprintOrganizer.Core
                     keep.Remove(drop.Id);
                     keptOrdered.Remove(drop);
                 }
+            }
+            // v13: every member of a user-made family keeps its own latest snapshot (persistent; outside the per-family cap above)
+            foreach (var m in lib.Where(e => e.UserFamily != null))
+            {
+                var mr = NormRel(LibraryScan.RelPath(LocalRoot, m.Path));
+                var ms = latestOf(mr);
+                if (ms != null) keep.Add(ms.Id);
             }
             var removed = new List<SnapshotInfo>();
             foreach (var i in list.Where(i => !keep.Contains(i.Id)))
