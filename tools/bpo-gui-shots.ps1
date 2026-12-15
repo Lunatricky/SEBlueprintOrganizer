@@ -1200,6 +1200,57 @@ $f.Size = $sz; $f.Location = $loc; Pump 500
 V13Check "head rows (Duplicates, History, Projections; wide and narrow; with filter labels): 8 px gaps, 0 break the rule ($bad)" ($bad -eq 0)
 Call $f 'ShowTab' @('dup'); Pump 1500; Shot $f '118-duplicates-head-row'
 
+# ---- v13: Update scripts dialog: blueprint picker (all selected), one tab per tagged PB, mouse wheel on the tabs, editable Result
+$udCtor = $exe.GetType('SEBlueprintOrganizer.UpdateDialog').GetConstructors() | Where-Object { $_.GetParameters()[2].ParameterType.Name -like 'List*' } | Select-Object -First 1
+$udList = $fsAll; if ($udList -is [System.Management.Automation.PSObject]) { $udList = $udList.psobject.BaseObject }
+$ud = $udCtor.Invoke(@($f, $udList, $null)); (NA $ud) | Out-Null; $ud.Show($f); Pump 5000
+$pk = FieldRaw $ud '_picker'; $udOk = FieldRaw $ud '_ok'; $udTabs = FieldRaw $ud '_tabs'; $mg = FieldRaw $ud '_merge'
+V13Check ('Update dialog: the picker lists every blueprint with a Select box, all selected (' + $pk.Rows.Count + ')') ($pk.Rows.Count -eq $udList.Count -and $pk.Columns['tick'].HeaderText -eq 'Select' -and @($pk.Rows | Where-Object { $_.Cells['tick'].Value -ne $true }).Count -eq 0)
+V13Check ('Update dialog: the update button counts the selected blueprints (' + $udOk.Text + ')') ($udOk.Enabled -and $udOk.Text -match ('^Snapshot and update ' + $udList.Count + ' blueprints'))
+Shot $ud '120-update-picker'
+# a blueprint with two or more tagged PBs gets tabs; find one
+$multi = -1
+for ($i = 0; $i -lt $pk.Rows.Count -and $multi -lt 0; $i++) { $pk.CurrentCell = $pk.Rows[$i].Cells['bp']; Pump 4000; if ($udTabs.Visible) { $multi = $i } }
+if ($multi -ge 0) {
+  V13Check ('Update dialog: one tab per tagged PB, titled "<PB> [CODE] (n filled)" (' + ($udTabs.Titles -join ' | ') + ')') (@($udTabs.Titles | Where-Object { $_ -match '\[\w+\].*\(\d+ filled' }).Count -eq $udTabs.Titles.Count -and $udTabs.Titles.Count -ge 2)
+  $s0 = $udTabs.SelectedIndex
+  $wheel = $udTabs.GetType().GetMethod('OnMouseWheel', $BF)
+  $wheel.Invoke($udTabs, @((New-Object System.Windows.Forms.MouseEventArgs ([System.Windows.Forms.MouseButtons]::None), 0, 10, 10, -120))); Pump 300
+  V13Check 'Update dialog: the mouse wheel over the tabs moves to the next tab' ($udTabs.SelectedIndex -eq $s0 + 1)
+  $wheel.Invoke($udTabs, @((New-Object System.Windows.Forms.MouseEventArgs ([System.Windows.Forms.MouseButtons]::None), 0, 10, 10, 120))); Pump 300
+  V13Check 'Update dialog: and back to the previous tab' ($udTabs.SelectedIndex -eq $s0)
+  $ord = @($mg.Rows | Where-Object { $_.Tag -ne $null } | ForEach-Object { $_.Tag.Ordinal } | Select-Object -Unique)
+  V13Check ('Update dialog: a tab shows only its own PB''s rows (' + ($ord -join ',') + ')') ($ord.Count -eq 1)
+  Shot $ud '121-update-pb-tabs'
+  $oldW = $ud.Width; $ud.Width = 700; Pump 500
+  V13Check 'Update dialog: narrow window: the tabs overflow and the arrow buttons show' ($udTabs.Overflow)
+  Shot $ud '122-update-tabs-overflow'
+  $ud.Width = $oldW; Pump 500
+} else { Write-Host '  (no sandbox blueprint in this update has two tagged PBs: tab checks skipped)' }
+# edit a numeric value: invalid blocks the update, a number is highlighted, putting the planned value back removes the edit
+$numRow = @($mg.Rows | Where-Object { $_.Tag -ne $null -and $_.Tag.Default -match '^-?\d+(\.\d+)?$' }) | Select-Object -First 1
+if ($numRow -ne $null) {
+  $dirShown = $ud.GetType().GetField('_shownDir', $BF).GetValue($ud)
+  $numRow.Cells['res'].Value = 'fast'; Pump 300
+  V13Check 'Update dialog: a word where the default is a number is marked invalid and blocks the update' (-not $udOk.Enabled -and $ud.Edits.Invalid([string[]]@($udList | ForEach-Object { $_.Path })).Count -eq 1)
+  Shot $ud '123-update-invalid-edit'
+  $numRow.Cells['res'].Value = '12345'; Pump 300
+  V13Check 'Update dialog: a valid number is kept as an edit and the update is possible' ($udOk.Enabled -and $ud.Edits.IsEdited($dirShown, $numRow.Tag))
+  $mg.CurrentCell = $numRow.Cells['res']; Pump 200
+  Shot $ud '124-update-edited-value'
+  $ud.GetType().GetMethod('SetResult', $BF).Invoke($ud, @($numRow, $numRow.Tag.Value)); Pump 300
+  V13Check 'Update dialog: putting the planned value back removes the edit (right-click Use current / Use default)' (-not $ud.Edits.IsEdited($dirShown, $numRow.Tag))
+} else { Write-Host '  (no numeric Custom Data key in the preview: edit checks skipped)' }
+$boolRow = @($mg.Rows | Where-Object { $_.Tag -ne $null -and $_.Tag.Default -match '^(true|false)$' }) | Select-Object -First 1
+if ($boolRow -ne $null) { V13Check 'Update dialog: a true / false key is a dark drop-down (true, false)' ($boolRow.Cells['res'] -is [System.Windows.Forms.DataGridViewComboBoxCell] -and @($boolRow.Cells['res'].Items) -contains 'true' -and @($boolRow.Cells['res'].Items) -contains 'false') }
+# leave one blueprint out
+if ($pk.Rows.Count -ge 2) {
+  $ud.GetType().GetMethod('ToggleBlueprint', $BF).Invoke($ud, @(1)); Pump 300
+  V13Check ('Update dialog: a blueprint left out is not counted (' + $udOk.Text + ')') ($udOk.Text -match ('^Snapshot and update ' + ($udList.Count - 1) + ' blueprint') -and -not $ud.Edits.IsSelected($udList[1].Path))
+  Shot $ud '125-update-one-left-out'
+}
+$ud.Close(); $ud.Dispose(); Pump 300
+
 Call $f 'ShowTab' @('lib'); Pump 500
 Write-Host ("shots in $Out")
 $f.Close(); Pump 500

@@ -707,6 +707,11 @@ if (Test-Path $srcDir) {
   Check "v13 combos: every editable ComboBox in the source is wrapped in a ComboFrame" ($unframed.Count -eq 0) ($unframed -join ', ')
   $r = Run @('combo-audit')
   Check "v13 combos: combo-audit (no window handles): editable combos framed, nothing in front of a frame covers its border" ($r.Code -eq 0 -and $r.Out -match '0 without a clear border frame' -and $r.Out -match 'no window handle created') $r.Out
+  # v13: Update scripts dialog: blueprint picker (all selected), PB tab strip (overflow, wheel, 8 px), invalid edits block; no window handles
+  $r = Run @('update-dialog-audit')
+  Check "v13 update dialog: update-dialog-audit (picker all selected, Select none blocks, tabs overflow / wheel / 8 px, invalid edits block)" ($r.Code -eq 0 -and $r.Out -match 'update dialog audit: 0 problems') $r.Out
+  $tickWords = @(Select-String -Path (Join-Path $srcDir 'Organizer\UpdateDialog.cs'),(Join-Path $srcDir 'Organizer\CdTabStrip.cs') -Pattern '"[^"]*\b[Tt]ick(ed|s)?\b[^"]*"' | Where-Object { $_.Line -notmatch 'Name = "tick"|Columns\["tick"\]|Cells\["tick"\]|Name != "tick"' })
+  Check "v13 update dialog: user text says select / selected, never tick" ($tickWords.Count -eq 0) (($tickWords | ForEach-Object { $_.Filename + ':' + $_.LineNumber }) -join ', ')
   # v13: the wait cursor is only set through BusyCursor (Off also clears a grid that kept it), so it cannot stay on after the work ends
   $rawCursor = @(Get-ChildItem $srcDir -Recurse -Filter *.cs | Where-Object { $_.Name -ne 'BusyCursor.cs' -and $_.Name -ne 'DialogAudit.cs' } | Select-String -Pattern 'UseWaitCursor\s*=|Cursor\s*=\s*Cursors\.WaitCursor')
   Check "v13 busy cursor: no UseWaitCursor / Cursors.WaitCursor set outside BusyCursor" ($rawCursor.Count -eq 0) (($rawCursor | ForEach-Object { $_.Filename + ':' + $_.LineNumber }) -join ', ')

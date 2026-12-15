@@ -227,7 +227,7 @@ namespace SEBlueprintOrganizer
 
         // ---------- chrome ----------
 
-        class DarkColors : ProfessionalColorTable
+        internal class DarkColors : ProfessionalColorTable
         {
             public override Color MenuItemSelected { get { return Theme.Sel; } }
             public override Color MenuItemBorder { get { return Theme.BtnLine; } }
@@ -1252,8 +1252,10 @@ namespace SEBlueprintOrganizer
             {
                 if (d.ShowDialog(this) != DialogResult.OK) return;
                 var o = d.Options;
-                var dirs = targets.Select(t => t.Path).ToList();
-                var byDir = targets.GroupBy(t => t.Path, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+                var chosen = d.SelectedTargets ?? targets;   // v13: a bulk update can leave blueprints out
+                var dirs = chosen.Select(t => t.Path).ToList();
+                if (dirs.Count == 0) return;
+                var byDir = chosen.GroupBy(t => t.Path, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
                 Func<string, List<string>> codesFor = codes == null ? (Func<string, List<string>>)null : dir => UpdatePlan.CodesFor(byDir[dir], codes);
                 var n = 0;
                 Bg("Updating scripts in " + Plural.N(dirs.Count, "blueprint"),

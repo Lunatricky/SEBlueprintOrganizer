@@ -186,11 +186,6 @@ namespace SEBlueprintOrganizer
             };
         }
 
-        /// <summary>
-        /// v13: <c>bpo combo-audit</c>: the combo border check alone, without dialog-audit's head-row check. Builds the dialogs but never creates a
-        /// window handle (checked) and never shows anything, so it is safe while someone is working at the PC. 0 = every editable combo is framed
-        /// and nothing covers a frame.
-        /// </summary>
         /// <summary>v13: BusyCursor.Off clears the wait cursor everywhere, also on a grid that kept it as its own Cursor (no window handles).</summary>
         public static int CursorAudit()
         {
@@ -213,6 +208,63 @@ namespace SEBlueprintOrganizer
                 Console.WriteLine("stuck before Off: " + before + ", after Off: " + after.Count);
             }
             Console.WriteLine(bad == 0 ? "cursor audit: 0 problems" : "cursor audit: " + bad + " problems");
+            return bad == 0 ? 0 : 1;
+        }
+
+        /// <summary>
+        /// v13: <c>bpo combo-audit</c>: the combo border check alone, without dialog-audit's head-row check. Builds the dialogs but never creates a
+        /// window handle (checked) and never shows anything, so it is safe while someone is working at the PC. 0 = every editable combo is framed
+        /// and nothing covers a frame.
+        /// </summary>
+        /// <summary>
+        /// v13: <c>bpo update-dialog-audit</c>: the Update scripts dialog's blueprint picker and PB tab strip, built but never shown (no window
+        /// handle): every blueprint selected by default, Select none blocks the update, the tabs overflow with arrow buttons, the mouse wheel
+        /// moves to the previous / next tab, and an invalid edit blocks the update while a valid one does not.
+        /// </summary>
+        public static int UpdateDialogAudit(AppSettings s)
+        {
+            var bad = 0;
+            Action<bool, string> chk = (ok, what) => { Console.WriteLine((ok ? "PASS  " : "FAIL  ") + what); if (!ok) bad++; };
+            var root = Path.Combine(Path.GetTempPath(), "bpo-update-dialog-audit");
+            var a = new BpEntry { Name = "Alpha", Path = Path.Combine(root, "Alpha"), RelPath = "Ships/Alpha", Codes = new List<string> { "FS" } };
+            var b = new BpEntry { Name = "Bravo", Path = Path.Combine(root, "Bravo"), RelPath = "Ships/Bravo", Codes = new List<string> { "FS" } };
+            using (var f = new OrganizerForm(s))
+            using (var d = new UpdateDialog(f, new List<BpEntry> { a, b }, (List<string>)null))
+            {
+                var picker = (DataGridView)typeof(UpdateDialog).GetField("_picker", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(d);
+                var ok = (Button)typeof(UpdateDialog).GetField("_ok", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(d);
+                chk(picker.Rows.Count == 2 && picker.Columns["tick"].HeaderText == "Select", "picker: one row per blueprint, a Select column");
+                chk(picker.Rows.Cast<DataGridViewRow>().All(r => Equals(r.Cells["tick"].Value, true)) && d.Edits.IsSelected(a.Path) && d.Edits.IsSelected(b.Path), "picker: every blueprint selected by default");
+                chk(ok.Enabled && ok.Text.Contains("2 blueprints"), "update button counts the selected blueprints (" + ok.Text + ")");
+                d.SelectAllBlueprints(false);
+                chk(!ok.Enabled, "Select none: the update is blocked");
+                d.SelectAllBlueprints(true);
+                chk(ok.Enabled, "Select all: the update is possible again");
+                var row = new CdMergeRow { Section = "FS", Key = "Speed", Default = "10", Value = "10", Ordinal = 2 };
+                d.Edits.Set(a.Path, row, "fast");
+                var rc = typeof(UpdateDialog).GetMethod("RefreshCounts", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                rc.Invoke(d, null);
+                chk(!ok.Enabled, "an invalid edit (a word where the default is a number) blocks the update");
+                d.Edits.Select(a.Path, false); rc.Invoke(d, null);
+                chk(ok.Enabled, "the invalid edit no longer blocks once its blueprint is left out");
+                d.Edits.Select(a.Path, true); d.Edits.Set(a.Path, row, "12"); rc.Invoke(d, null);
+                chk(ok.Enabled && d.Edits.Count(a.Path) == 1, "a valid edit does not block");
+                // the grids get hidden child handles (parked, never on screen) as they are filled; the dialog window itself is never created
+                chk(!d.IsHandleCreated, "the dialog window is never created (nothing shown)");
+            }
+            using (var t = new CdTabStrip { Width = 320 })
+            {
+                t.SetTabs(Enumerable.Range(1, 10).Select(i => "Programmable Block " + i + " [FS] (" + i + " filled)"), 0);
+                chk(t.Overflow, "tab strip: 10 tabs in 320 px overflow (the arrow buttons show)");
+                t.Wheel(-120); chk(t.SelectedIndex == 1, "tab strip: wheel down moves to the next tab");
+                t.Wheel(120); chk(t.SelectedIndex == 0, "tab strip: wheel up moves to the previous tab");
+                t.Wheel(120); chk(t.SelectedIndex == 0, "tab strip: wheel up on the first tab stays there");
+                t.SelectedIndex = 9; chk(t.FirstVisible > 0 && t.TabRects().Any(r => r.Key == 9), "tab strip: the selected last tab is scrolled into view");
+                var first = t.FirstVisible; t.ScrollBy(-1); chk(t.FirstVisible == first - 1 && t.SelectedIndex == 9, "tab strip: an arrow button scrolls the strip, the selected tab stays");
+                var gaps = t.TabRects(); chk(gaps.Count < 2 || gaps[1].Value.Left - gaps[0].Value.Right == CdTabStrip.Gap, "tab strip: 8 px between tabs");
+                chk(!t.IsHandleCreated, "tab strip: no window handle created");
+            }
+            Console.WriteLine(bad == 0 ? "update dialog audit: 0 problems" : "update dialog audit: " + bad + " problems");
             return bad == 0 ? 0 : 1;
         }
 
