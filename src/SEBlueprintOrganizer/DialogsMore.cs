@@ -396,8 +396,13 @@ namespace SEBlueprintOrganizer
             _pick = Theme.Button("Pick PB to tag…");
             bar.Controls.Add(close); bar.Controls.Add(_apply); bar.Controls.Add(recheck); bar.Controls.Add(_pick);
             CancelButton = close;
-            Controls.Add(_items); Controls.Add(top); Controls.Add(writesHead); Controls.Add(_writes); Controls.Add(_summary); Controls.Add(bar);
-            _items.BringToFront();
+            // v15: a dark splitter between the item list and the "Will write" box (remembered like the other dialogs' splitters)
+            writesHead.Dock = DockStyle.Top; _writes.Dock = DockStyle.Fill;
+            var writesPane = new Panel { BackColor = Theme.Bg };
+            writesPane.Controls.Add(_writes); writesPane.Controls.Add(writesHead); _writes.BringToFront();
+            var split = DialogLayout.Split("setupWrites", _items, writesPane, 660, 90, 70);
+            Controls.Add(split); Controls.Add(top); Controls.Add(_summary); Controls.Add(bar);
+            split.BringToFront();
 
             string c2, s2;
             Recipes.SplitTestName(p.S.TestPrefix, Path.GetFileName(_dir), out c2, out s2);

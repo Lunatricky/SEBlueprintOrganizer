@@ -243,8 +243,9 @@ namespace SEBlueprintOrganizer
                     var ts = tables(d);
                     grids += ts.Count;
                     foreach (var g in ts.Where(x => !DialogLayout.HasCappedWheel(x))) probs.Add(g.GetType().Name + " '" + (g.Name ?? "") + "' has no capped mouse wheel");
-                    var stacked = ts.Count(x => x is DataGridView || x is ListView);
-                    if (stacked >= 2 && !DialogLayout.Splits(d).Any() && !SideBySide.ContainsKey(key)) probs.Add(stacked + " tables but no splitter between them");
+                    // panes that compete for height: tables, and read-only multi-line text boxes (output / preview areas)
+                    var stacked = ts.Count(x => x is DataGridView || x is ListView) + Descendants(d).OfType<TextBox>().Count(x => x.Multiline && x.ReadOnly);
+                    if (stacked >= 2 && !DialogLayout.Splits(d).Any() && !SideBySide.ContainsKey(key)) probs.Add(stacked + " tables / output boxes but no splitter between them");
                     if (d.IsHandleCreated) probs.Add("the dialog window was created (the audit must not show anything)");   // a DataGridView makes its own parked handles; no window
                     if (probs.Count == 0) Console.WriteLine("ok    " + c.Name + " [" + key + "]" + (ts.Count > 0 ? "  " + Plural.N(ts.Count, "table") : "") + (DialogLayout.Splits(d).Any() ? ", " + Plural.N(DialogLayout.Splits(d).Count(), "splitter") : ""));
                     foreach (var pr in probs) fail(c.Name + " [" + key + "]: " + pr);

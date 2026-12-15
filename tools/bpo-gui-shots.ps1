@@ -1394,6 +1394,13 @@ $ta = @($kd.Controls | Where-Object { $_ -is [System.Windows.Forms.Panel] -and $
 V15Check ('Kill confirm: resizable, fits the screen (' + $kd.Height + ' of ' + $area.Height + ' px), the names scroll') ($kd.FormBorderStyle -eq 'Sizable' -and $kd.MaximizeBox -and $kd.Height -le $area.Height * 0.8 -and $ta -ne $null -and $ta.VerticalScroll.Visible)
 Shot $kd '135-kill-confirm-long'
 $kd.Close(); $kd.Dispose(); Pump 300
+# Check / apply setup: a dark splitter between the item list and the Will write box
+$sf = [Activator]::CreateInstance($exe.GetType('SEBlueprintOrganizer.SetupForm'), @($pusher, "$sbLocal\Ships\Bushy", $null)); (NA $sf) | Out-Null; $sf.Show($f); Pump 2000
+$ssp = $sf.Controls.Find('setupWrites', $true)[0]; $wr = FieldRaw $sf '_writes'; $wh = $wr.Height
+if ($ssp -ne $null) { $ssp.SplitterDistance = $ssp.SplitterDistance - 100; Pump 400 }
+V15Check ('Check / apply setup: dragging the splitter gives the Will write box the room (' + $wh + ' -> ' + $wr.Height + ' px)') ($ssp -ne $null -and $ssp.SplitterWidth -eq 8 -and $wr.Height -ge $wh + 80)
+Shot $sf '136-setup-splitter'
+$sf.Close(); $sf.Dispose(); Pump 300
 
 Call $f 'ShowTab' @('lib'); Pump 500
 Write-Host ("shots in $Out")
