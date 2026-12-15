@@ -96,6 +96,7 @@ namespace SEBlueprintOrganizer.Core.Tests
                 new KeyValuePair<string, Action>("v13 CreatedDate", CreatedDateTests),
                 new KeyValuePair<string, Action>("v13 HistoryLoadNoWait", HistoryLoadNoWaitTests),
                 new KeyValuePair<string, Action>("v13 UpdateAllStatus", UpdateAllStatusTests),
+                new KeyValuePair<string, Action>("v13 CdEdits", CdEditTests),
                 new KeyValuePair<string, Action>("v13 FamilySnapshots", FamilySnapshotTests),
                 new KeyValuePair<string, Action>("v13 FamilyMigration", FamilyMigrationTests),
             };

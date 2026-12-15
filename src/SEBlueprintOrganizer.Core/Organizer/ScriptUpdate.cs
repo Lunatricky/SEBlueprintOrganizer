@@ -71,6 +71,9 @@ namespace SEBlueprintOrganizer.Core
         public Dictionary<string, List<int>> TagPicks;
         /// <summary>A picked PB that carries another open project's tag gets this project's tag instead (the user confirmed).</summary>
         public bool ReplaceOtherTags;
+        /// <summary>v13: Custom Data values edited in the Update scripts dialog: blueprint folder -> overrides (block ordinal, section, key, value).
+        /// Written once, after the snapshot, only on that block of that blueprint; never stored anywhere else.</summary>
+        public Dictionary<string, List<CdOverride>> Overrides;
 
         public UpdateOptions Copy() { return (UpdateOptions)MemberwiseClone(); }
     }
@@ -79,6 +82,11 @@ namespace SEBlueprintOrganizer.Core
     {
         public string Code, Section, Block, Key, Current, Default, Result;
         public bool Fill, Fresh;
+        /// <summary>v13: the block in the blueprint (index in AllBlocks), whether it is one of the script's PBs (tagged or its projected copy), and the
+        /// value that will be written when nothing is edited (the player's value, or the default when the key is missing).</summary>
+        public int Ordinal = -1;
+        public bool OnPb;
+        public string Value;
     }
 
     public class CodeUpdate
@@ -103,6 +111,8 @@ namespace SEBlueprintOrganizer.Core
         public string Message;
         public SnapshotInfo Snapshot;
         public bool Restored;
+        /// <summary>v13: edited Custom Data values written.</summary>
+        public int Edited;
         public List<CodeUpdate> Codes = new List<CodeUpdate>();
         public List<CdMergeRow> Merge = new List<CdMergeRow>();
         public bool Ok { get { return Status == "Updated" || Status == "Preview" || Status == "Linked" || Status == "Unlinked" || Status == "Unchanged"; } }
@@ -181,6 +191,7 @@ namespace SEBlueprintOrganizer.Core
                 BlueprintFile bp = null, chk = null;
                 byte[] original = null;
                 bool written = false;
+                var ovr = OverridesFor(o, dir);
                 try
                 {
                     bp = BlueprintFile.Load(dir);
@@ -260,6 +271,9 @@ namespace SEBlueprintOrganizer.Core
                                 if (pl.P.OwnsWholePb && pl.Targets.Any(t => t.El == b)) BlueprintFile.ClearCustomData(b);
                                 else if (pl.P.Sections.Count > 0) BlueprintFile.RemoveCustomDataSections(b, pl.P.Sections);
                             }
+                    var appliedOvr = new HashSet<CdOverride>();
+                    var badOvr = ovr.Where(x => x.Problem != null || CdEdits.ProblemOfValue(x.Value) != null).ToList();
+                    if (badOvr.Count > 0) throw new InvalidOperationException("edited values cannot be written: " + string.Join(", ", badOvr) + " (nothing written)");
                     foreach (var pl in plans)
                     {
                         foreach (var t in pl.Targets) t.SetProgram(pl.Ps.Text);
@@ -273,9 +287,18 @@ namespace SEBlueprintOrganizer.Core
                                 IniSections.MergeResult mr;
                                 var nt = IniSections.Merge(cur, it.Section, it.Body, false, out mr);
                                 if (mr != IniSections.MergeResult.Unchanged) BlueprintFile.SetCustomData(el, nt);
+                                // v13: values edited in the dialog: this block only, keys of this section the script owns only
+                                foreach (var ov in ovr.Where(x => x.Ordinal == ord && string.Equals(x.Section, it.Section, StringComparison.OrdinalIgnoreCase) && it.Pairs.Any(p => string.Equals(p.Key, x.Key, StringComparison.OrdinalIgnoreCase))))
+                                {
+                                    BlueprintFile.SetCustomData(el, IniSections.SetValue(BlueprintFile.GetCustomData(el) ?? "", it.Section, ov.Key, ov.Value));
+                                    appliedOvr.Add(ov);
+                                }
                                 if ((freshBefore || o.ResetOwnSections || o.WipeAll) && !pl.Result.FreshSections.Contains(it.Section, StringComparer.OrdinalIgnoreCase)) pl.Result.FreshSections.Add(it.Section);
                             }
                     }
+                    var lost = ovr.Where(x => !appliedOvr.Contains(x)).ToList();
+                    if (lost.Count > 0) throw new InvalidOperationException("edited values no longer match the blueprint: " + string.Join(", ", lost) + " (nothing written)");
+                    r.Edited = appliedOvr.Count;
                     written = true;
                     bp.Save();
                     var b5 = bp.B5Path;
@@ -301,11 +324,14 @@ namespace SEBlueprintOrganizer.Core
                             {
                                 var pairs = IniSections.Pairs(BlueprintFile.GetCustomData(el) ?? "", it.Section);
                                 var label = BlueprintFile.BlockLabel(el);
+                                var ordc = chkAll.IndexOf(el);
                                 if (pairs == null) throw new InvalidDataException("check failed: [" + it.Section + "] missing in '" + label + "' after the update");
                                 foreach (var kv in it.Pairs)
                                 {
                                     var have = pairs.FirstOrDefault(x => string.Equals(x.Key, kv.Key, StringComparison.OrdinalIgnoreCase));
                                     if (have.Key == null) throw new InvalidDataException("check failed: [" + it.Section + "] " + kv.Key + " missing in '" + label + "'");
+                                    var ovc = ovr.FirstOrDefault(x => x.Ordinal == ordc && string.Equals(x.Section, it.Section, StringComparison.OrdinalIgnoreCase) && string.Equals(x.Key, kv.Key, StringComparison.OrdinalIgnoreCase));
+                                    if (ovc != null) { if (have.Value != ovc.Value.Trim()) throw new InvalidDataException("check failed: edited [" + it.Section + "] " + kv.Key + " in '" + label + "' reads back " + have.Value + ", not " + ovc.Value); continue; }
                                     // INI defaults are only checked on a fresh install; existing player values win
                                     if (c.pl.Result.FreshSections.Contains(it.Section, StringComparer.OrdinalIgnoreCase) && have.Value != kv.Value)
                                         throw new InvalidDataException("check failed: fresh install of [" + it.Section + "] in '" + label + "' has " + kv.Key + "=" + have.Value + ", default is " + kv.Value);
@@ -324,7 +350,7 @@ namespace SEBlueprintOrganizer.Core
                     }
                     var skipped = r.Codes.Where(c => c.Status == "Skipped" || c.Status == "Failed").ToList();
                     r.Status = "Updated";
-                    r.Message = string.Join(", ", plans.Select(x => x.P.Code)) + " updated (snapshot " + r.Snapshot.ArchiveName + (hadB5 ? ", bp.sbcB5 deleted" : "") + scNote + ")" + (skipped.Count > 0 ? "; " + string.Join("; ", skipped.Select(c => c.Code + " " + c.Status.ToLowerInvariant() + ": " + c.Message)) : "");
+                    r.Message = string.Join(", ", plans.Select(x => x.P.Code)) + " updated (" + (r.Edited > 0 ? Plural.N(r.Edited, "edited value") + ", " : "") + "snapshot " + r.Snapshot.ArchiveName + (hadB5 ? ", bp.sbcB5 deleted" : "") + scNote + ")" + (skipped.Count > 0 ? "; " + string.Join("; ", skipped.Select(c => c.Code + " " + c.Status.ToLowerInvariant() + ": " + c.Message)) : "");
                     return Done(r);
                 }
                 catch (Exception ex)
@@ -380,6 +406,15 @@ namespace SEBlueprintOrganizer.Core
             return res;
         }
 
+        /// <summary>v13: the dialog's edited values for this blueprint folder (empty list when none).</summary>
+        static List<CdOverride> OverridesFor(UpdateOptions o, string dir)
+        {
+            if (o == null || o.Overrides == null) return new List<CdOverride>();
+            foreach (var kv in o.Overrides)
+                if (kv.Value != null && string.Equals(CdEdits.Norm(kv.Key), dir, StringComparison.OrdinalIgnoreCase)) return kv.Value.Where(x => x != null).ToList();
+            return new List<CdOverride>();
+        }
+
         List<string> CarriedCodes(BlueprintFile bp, string dir)
         {
             var codes = new List<string>();
@@ -409,7 +444,8 @@ namespace SEBlueprintOrganizer.Core
                     foreach (var kv in it.Pairs)
                     {
                         var have = pairs == null ? default(KeyValuePair<string, string>) : pairs.FirstOrDefault(x => string.Equals(x.Key, kv.Key, StringComparison.OrdinalIgnoreCase));
-                        var row = new CdMergeRow { Code = pl.P.Code, Section = it.Section, Block = label, Key = kv.Key, Default = kv.Value, Fresh = pairs == null };
+                        var row = new CdMergeRow { Code = pl.P.Code, Section = it.Section, Block = label, Key = kv.Key, Default = kv.Value, Fresh = pairs == null, Ordinal = all.IndexOf(el), OnPb = pl.Targets.Any(t => t.El == el) };
+                        row.Value = have.Key == null ? kv.Value : have.Value;
                         if (have.Key == null) { row.Fill = true; row.Current = null; row.Result = "Fill default " + kv.Value + (pairs == null ? " (new section)" : " (appended)"); }
                         else { row.Current = have.Value; row.Result = have.Value == kv.Value ? "Keep player value" : "Keep player value " + have.Value; }
                         rows.Add(row);

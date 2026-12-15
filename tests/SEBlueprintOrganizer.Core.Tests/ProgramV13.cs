@@ -199,6 +199,93 @@ namespace SEBlueprintOrganizer.Core.Tests
             Check("migration: it can still be restored", File.Exists(Path.Combine(p.RestoreDeleted("Old gone"), "bp.sbc")));
         }
 
+        /// <summary>v13: edited Custom Data values in Update scripts: written only to the chosen PB of the chosen blueprint, after the snapshot;
+        /// a blueprint left out is not written; invalid values block; nothing is remembered.</summary>
+        static void CdEditTests()
+        {
+            // the INI helper
+            Eq("SetValue keeps the key spelling and spacing", "[FS]\nSpeed = 40\nX=1\n", IniSections.SetValue("[FS]\nSpeed = 25\nX=1\n", "FS", "speed", "40"));
+            Eq("SetValue: a missing key is added to the section", "[FS]\nX=1\nSpeed=40\n", IniSections.SetValue("[FS]\nX=1\n", "FS", "Speed", "40"));
+            Eq("SetValue: other sections stay", "[A]\nSpeed=1\n\n[FS]\nSpeed=2\n", IniSections.SetValue("[A]\nSpeed=1\n\n[FS]\nSpeed=9\n", "FS", "Speed", "2"));
+            var num = new CdMergeRow { Section = "FS", Key = "Speed", Default = "10", Value = "25", Ordinal = 3 };
+            var flag = new CdMergeRow { Section = "FS", Key = "Enabled", Default = "true", Value = "true", Ordinal = 3 };
+            var txt = new CdMergeRow { Section = "FS", Key = "Name", Default = "Ship", Value = "Ship", Ordinal = 3 };
+            Check("kinds: number, bool, text", CdEdits.IsNumber(num) && CdEdits.IsBool(flag) && !CdEdits.IsNumber(txt) && !CdEdits.IsBool(txt) && !CdEdits.IsNumber(flag));
+            Check("validation: numbers where the default is a number, true / false for bools, one line", CdEdits.Problem(num, "fast") != null && CdEdits.Problem(num, "-2.5") == null && CdEdits.Problem(flag, "yes") != null && CdEdits.Problem(flag, "False") == null && CdEdits.Problem(txt, "a\nb") != null && CdEdits.Problem(txt, "anything") == null);
+
+            // two blueprints, the first with two FS PBs
+            var root = Path.Combine(Tmp, "v13-cdedits");
+            var h = Store(root);
+            var local = h.LocalRoot;
+            var s = new AppSettings { BlueprintsDir = local, HistoryDir = Path.Combine(root, "Blueprints", ".history"), IngameScriptsDir = Path.Combine(root, "scripts"), GitExe = "git-not-installed-here" };
+            var fsDir = Path.Combine(root, "projects", "FS"); Directory.CreateDirectory(fsDir);
+            var fsM = new Manifest { Code = "FS", Name = "Flight Systems", PbTag = "[FS]", Deploy = "FS", CustomData = new List<string> { "FS" } }; fsM.Save(Path.Combine(fsDir, "blueprint-organizer.json"));
+            s.Projects.Add(new Project(s, fsDir, fsM));
+            File.WriteAllText(Path.Combine(fsDir, "recipe.json"), "{\"code\":\"FS\",\"setups\":{\"Minimal\":{\"customData\":[{\"section\":\"FS\",\"text\":\"Speed=10\\nEnabled=true\\nName=Ship\"}]}}}");
+            var deploy = Path.Combine(root, "scripts", "FS", "script.cs"); Directory.CreateDirectory(Path.GetDirectoryName(deploy));
+            File.WriteAllText(deploy, FakeScript("Fs", i => true));
+            var a = WriteBp(Path.Combine(local, "Ships", "Two PBs"), Grid("Two", "0", Block("MyObjectBuilder_CubeBlock", "LargeBlockArmorBlock", 0, 0, 0), Pb("Helm [FS]", 1), Pb("Nav [FS]", 2)));
+            var b = WriteBp(Path.Combine(local, "Ships", "Left out"), Grid("Out", "0", Pb("PB [FS]", 1)));
+            var bf = BlueprintFile.Load(a); BlueprintFile.SetCustomData(bf.Pbs[0].El, "[FS]\nSpeed=25\n"); bf.Save(); bf.Release();
+            var up = new ScriptUpdater(s, h);
+            var pa = up.Preview(a, new UpdateOptions());
+            var pb = up.Preview(b, new UpdateOptions());
+            Eq("preview: 3 keys on each of the 2 PBs", 6, pa.Merge.Count);
+            var ords = pa.Merge.Select(m => m.Ordinal).Distinct().ToList();
+            Check("preview rows carry their block (2 PB ordinals) and are on a PB", ords.Count == 2 && pa.Merge.All(m => m.OnPb && m.Ordinal >= 0), string.Join(",", ords));
+            var helmSpeed = pa.Merge.First(m => m.Block.StartsWith("Helm") && m.Key == "Speed");
+            var navSpeed = pa.Merge.First(m => m.Block.StartsWith("Nav") && m.Key == "Speed");
+            var navEnabled = pa.Merge.First(m => m.Block.StartsWith("Nav") && m.Key == "Enabled");
+            Check("planned values: the player's value, else the default", helmSpeed.Value == "25" && navSpeed.Value == "10" && navEnabled.Value == "true");
+
+            var ed = new CdEdits();
+            ed.Set(a, helmSpeed, "40");
+            ed.Set(a, navEnabled, "false");
+            ed.Set(b, pb.Merge.First(m => m.Key == "Speed"), "99");
+            Check("edits are kept per blueprint and block", ed.Count(a) == 2 && ed.Count(b) == 1 && ed.CountOn(a, helmSpeed.Ordinal) == 1 && ed.CountOn(a, navSpeed.Ordinal) == 1 && !ed.IsEdited(a, navSpeed));
+            ed.Set(a, navSpeed, "fast");
+            Check("an invalid edit is reported and blocks the update", ed.Invalid(new[] { a, b }).Count == 1);
+            bool threw = false; try { ed.ForUpdate(new[] { a, b }); } catch (InvalidOperationException) { threw = true; }
+            Check("ForUpdate throws while an edit is invalid", threw);
+            ed.Set(a, navSpeed, "10");
+            Check("setting the planned value again removes the edit (Use current / Use default)", !ed.IsEdited(a, navSpeed) && ed.Invalid(new[] { a, b }).Count == 0);
+            ed.Set(a, helmSpeed, "41"); ed.Revert(a, helmSpeed); ed.Set(a, helmSpeed, "40");
+            Check("all blueprints are selected by default", ed.IsSelected(a) && ed.IsSelected(b));
+            ed.Select(b, false);
+            Check("a blueprint left out: not selected, its edits do not count", !ed.IsSelected(b) && ed.Selected(new[] { a, b }).Count == 1);
+            ed.Set(b, pb.Merge.First(m => m.Key == "Enabled"), "maybe");
+            Check("an invalid edit in a blueprint that is left out does not block", ed.Invalid(new[] { a, b }).Count == 0);
+            var ovr = ed.ForUpdate(new[] { a, b });
+            Check("overrides go to the selected blueprint only", ovr.Count == 1 && ovr.ContainsKey(CdEdits.Norm(a)) && ovr[CdEdits.Norm(a)].Count == 2);
+
+            var bBefore = File.ReadAllBytes(Path.Combine(b, "bp.sbc"));
+            var snapsBefore = h.List().Count;
+            var res = up.UpdateAll(ed.Selected(new[] { a, b }), new UpdateOptions { Overrides = ovr });
+            Check("update: one blueprint updated with 2 edited values", res.Count == 1 && res[0].Status == "Updated" && res[0].Edited == 2, res.Count == 0 ? "" : res[0].ToString());
+            Check("update: the snapshot still comes first", h.List().Count == snapsBefore + 1);
+            Check("the blueprint that was left out is not written", File.ReadAllBytes(Path.Combine(b, "bp.sbc")).SequenceEqual(bBefore));
+            var after = BlueprintFile.Load(a);
+            var helmCd = BlueprintFile.GetCustomData(after.Pbs[0].El); var navCd = BlueprintFile.GetCustomData(after.Pbs[1].El);
+            after.Release();
+            var hp = IniSections.Pairs(helmCd, "FS").ToDictionary(x => x.Key, x => x.Value); var np = IniSections.Pairs(navCd, "FS").ToDictionary(x => x.Key, x => x.Value);
+            Check("Helm gets its edit (Speed 40), the rest merged as usual", hp["Speed"] == "40" && hp["Enabled"] == "true" && hp["Name"] == "Ship", helmCd);
+            Check("Nav gets only its own edit (Enabled false); Helm's Speed edit does not reach it", np["Speed"] == "10" && np["Enabled"] == "false" && np["Name"] == "Ship", navCd);
+            var sc = Path.Combine(a, Sidecar.FileName);
+            Check("nothing remembered: the notes file has no edited values", !File.Exists(sc) || !File.ReadAllText(sc).Contains("Speed"));
+            Check("nothing remembered: a new dialog starts with no edits and every blueprint selected", new CdEdits().Count(a) == 0 && new CdEdits().IsSelected(b));
+            var again = up.Preview(a, new UpdateOptions());
+            Check("the next preview just shows the values now in the blueprint", again.Merge.First(m => m.Block.StartsWith("Helm") && m.Key == "Speed").Value == "40");
+
+            // an override whose block is gone: nothing is written
+            var aBefore = File.ReadAllBytes(Path.Combine(a, "bp.sbc"));
+            var stale = new Dictionary<string, List<CdOverride>> { { a, new List<CdOverride> { new CdOverride { Ordinal = 99, Section = "FS", Key = "Speed", Value = "5" } } } };
+            var rs = up.Update(a, new UpdateOptions { Overrides = stale });
+            Check("an edit that no longer matches the blueprint fails the update and writes nothing", rs.Status == "Failed" && File.ReadAllBytes(Path.Combine(a, "bp.sbc")).SequenceEqual(aBefore), rs.ToString());
+            var bad = new Dictionary<string, List<CdOverride>> { { a, new List<CdOverride> { new CdOverride { Ordinal = helmSpeed.Ordinal, Section = "FS", Key = "Speed", Value = "x\ny" } } } };
+            rs = up.Update(a, new UpdateOptions { Overrides = bad });
+            Check("a value with a line break is refused and nothing is written", rs.Status == "Failed" && File.ReadAllBytes(Path.Combine(a, "bp.sbc")).SequenceEqual(aBefore), rs.ToString());
+        }
+
         /// <summary>v13: Update scripts tells the status bar which blueprint it starts on, before the work, also when one fails.</summary>
         static void UpdateAllStatusTests()
         {

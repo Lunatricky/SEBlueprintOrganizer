@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -134,6 +134,32 @@ namespace SEBlueprintOrganizer.Core
                 if (k.Success) res.Add(new KeyValuePair<string, string>(k.Groups["k"].Value.Trim(), line.Substring(line.IndexOf('=') + 1).Trim()));
             }
             return res;
+        }
+
+        /// <summary>v13: sets one key of a section to value (the key line keeps its spelling and spacing around "="; a missing key or section is added
+        /// like Merge does). Everything else stays byte for byte.</summary>
+        public static string SetValue(string text, string section, string key, string value)
+        {
+            text = text ?? "";
+            var lines = SplitKeepEnds(text);
+            bool inside = false;
+            for (int i = 0; i < lines.Count; i++)
+            {
+                var c = lines[i].TrimEnd('\r', '\n');
+                if (c.Trim() == "---") break;
+                var m = Header.Match(c);
+                if (m.Success) { inside = string.Equals(m.Groups["n"].Value.Trim(), section.Trim(), StringComparison.OrdinalIgnoreCase); continue; }
+                if (!inside) continue;
+                var k = KeyLine.Match(c);
+                if (!k.Success || !string.Equals(k.Groups["k"].Value.Trim(), key.Trim(), StringComparison.OrdinalIgnoreCase)) continue;
+                var eq = c.IndexOf('=');
+                var after = c.Substring(eq + 1);
+                var lead = after.Length - after.TrimStart().Length > 0 ? " " : "";
+                lines[i] = c.Substring(0, eq + 1) + lead + value + lines[i].Substring(c.Length);
+                return string.Concat(lines);
+            }
+            MergeResult r;
+            return Merge(text, section, key.Trim() + "=" + value, false, out r);
         }
 
         public enum MergeResult { Unchanged, Added, KeysAdded, Replaced }
