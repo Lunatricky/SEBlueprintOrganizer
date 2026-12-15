@@ -413,8 +413,13 @@ namespace SEBlueprintOrganizer
                 if (CdEdits.IsBool(m))
                 {
                     var cc = new DataGridViewComboBoxCell { FlatStyle = FlatStyle.Flat, DisplayStyle = DataGridViewComboBoxDisplayStyle.Nothing };
-                    cc.Items.Add("true"); cc.Items.Add("false");
-                    if (val != null && val != "true" && val != "false") cc.Items.Add(val);
+                    // the list follows the spelling the blueprint uses (True / False or true / false), so the current value is one of the two
+                    var cap = (val ?? m.Default ?? "").Length > 0 && char.IsUpper((val ?? m.Default)[0]);
+                    var tv = cap ? "True" : "true"; var fv = cap ? "False" : "false";
+                    if (val != null && string.Equals(val, "true", StringComparison.OrdinalIgnoreCase)) val = tv;
+                    else if (val != null && string.Equals(val, "false", StringComparison.OrdinalIgnoreCase)) val = fv;
+                    cc.Items.Add(tv); cc.Items.Add(fv);
+                    if (val != null && val != tv && val != fv) cc.Items.Add(val);
                     cc.Value = val;
                     cc.Style.Padding = new Padding(0, 0, 18, 0);
                     row.Cells[_merge.Columns["res"].Index] = cc;

@@ -255,6 +255,7 @@ namespace SEBlueprintOrganizer.Core.Tests
             Check("a blueprint left out: not selected, its edits do not count", !ed.IsSelected(b) && ed.Selected(new[] { a, b }).Count == 1);
             ed.Set(b, pb.Merge.First(m => m.Key == "Enabled"), "maybe");
             Check("an invalid edit in a blueprint that is left out does not block", ed.Invalid(new[] { a, b }).Count == 0);
+            Check("a blueprint listed twice counts once", ed.Selected(new[] { a, a, b }).Count == 1 && ed.Invalid(new[] { a, a }).Count == 0);
             var ovr = ed.ForUpdate(new[] { a, b });
             Check("overrides go to the selected blueprint only", ovr.Count == 1 && ovr.ContainsKey(CdEdits.Norm(a)) && ovr[CdEdits.Norm(a)].Count == 2);
 

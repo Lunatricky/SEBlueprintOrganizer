@@ -1,4 +1,4 @@
-using System.Drawing;
+﻿using System.Drawing;
 using System.Windows.Forms;
 
 namespace SEBlueprintOrganizer
@@ -37,6 +37,17 @@ namespace SEBlueprintOrganizer
                 Font = primary ? new Font("Segoe UI Semibold", 9f) : Ui, Padding = new Padding(6, 2, 6, 2), Margin = new Padding(0, 0, 8, 0),
             };
             b.FlatAppearance.BorderColor = primary ? Acc : BtnLine;
+            if (primary)
+            {
+                // v13: a disabled primary button looks disabled (a flat button keeps its accent background otherwise, so a blocked
+                // "Snapshot and update" looked clickable); its own colours come back when it is enabled again
+                Color back = b.BackColor, line = b.FlatAppearance.BorderColor;
+                b.EnabledChanged += (o, e) =>
+                {
+                    if (!b.Enabled) { back = b.BackColor; line = b.FlatAppearance.BorderColor; b.BackColor = Btn; b.FlatAppearance.BorderColor = BtnLine; }
+                    else { b.BackColor = back; b.FlatAppearance.BorderColor = line; }
+                };
+            }
             return b;
         }
 

@@ -92,7 +92,7 @@ namespace SEBlueprintOrganizer.Core
 
         public bool IsSelected(string dir) { return !_excluded.Contains(Norm(dir)); }
         public void Select(string dir, bool selected) { if (selected) _excluded.Remove(Norm(dir)); else _excluded.Add(Norm(dir)); }
-        public List<string> Selected(IEnumerable<string> dirs) { return dirs.Where(IsSelected).ToList(); }
+        public List<string> Selected(IEnumerable<string> dirs) { return dirs.Where(IsSelected).GroupBy(Norm, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList(); }   // a blueprint listed twice counts once
 
         /// <summary>Edits that cannot be written, in the selected blueprints only (a blueprint left out never blocks the update).</summary>
         public List<CdOverride> Invalid(IEnumerable<string> dirs) { return Selected(dirs).SelectMany(d => Of(d)).Where(x => x.Problem != null).ToList(); }
