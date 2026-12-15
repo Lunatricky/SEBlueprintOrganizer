@@ -833,17 +833,26 @@ namespace SEBlueprintOrganizer
             _histPanel.Controls.Add(head);
         }
 
+        bool _histBusy, _histAgain;
+
         void LoadHistory()
         {
             if (H == null || _histGrid == null) return;
             _histInfo.Text = H.Root + "  ·  " + H.FormatText + "  ·  per family: newest blueprint's latest snapshot + the edited one's (at most " + H.KeepPerFamily + ")  ·  restore snapshots the current folder first";
             var fam = _histFamily.SelectedIndex > 0 ? _histFamily.SelectedItem as string : null;
+            // v13 fix (freeze): one load at a time; a click while it runs asks for one more afterwards instead of stacking workers. The load never
+            // waits for the store lock (a running snapshot / kill holds it) and never leaves the tab stuck when it fails.
+            if (_histBusy) { _histAgain = true; return; }
+            _histBusy = true;
             Bg("Reading snapshots", () =>
             {
-                H.PurgeBin(DateTime.UtcNow);   // v13: expired recycle bin entries go (logged)
-                return H.List().Concat(H.ListBin()).OrderByDescending(s => s.CreatedLocal).ToList();
+                try { return H.LoadForView(DateTime.UtcNow); }
+                catch (Exception ex) { Log.Warn("History: " + ex.Message); return null; }
             }, all =>
             {
+                _histBusy = false;
+                if (_histAgain) { _histAgain = false; LoadHistory(); return; }
+                if (all == null) { SetStatus("Could not read the snapshots (see the log)."); return; }
                 _histLoading = true;
                 var fams = all.Where(s => !s.InBin).Select(s => s.Family).Where(f => f != null).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToList();
                 var bin = all.Count(s => s.InBin);

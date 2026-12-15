@@ -199,6 +199,32 @@ namespace SEBlueprintOrganizer.Core.Tests
             Check("migration: it can still be restored", File.Exists(Path.Combine(p.RestoreDeleted("Old gone"), "bp.sbc")));
         }
 
+        /// <summary>v13 fix: the History tab's load never waits behind a running snapshot (the store lock), and the purge is only postponed.</summary>
+        static void HistoryLoadNoWaitTests()
+        {
+            var root = Path.Combine(Tmp, "v13-histload");
+            var h = Store(root);
+            var d = WriteBp(Path.Combine(h.LocalRoot, "Load victim"), Grid("g", "0", Block("MyObjectBuilder_CubeBlock", "LargeBlockArmorBlock", 0, 0, 0)));
+            h.Snapshot(d, "Manual snapshot", "Load victim");
+            h.SnapshotToBin(d, "Before delete of Load victim", "Load victim", DateTime.UtcNow.AddDays(-40));   // already expired
+            var held = new System.Threading.ManualResetEvent(false); var release = new System.Threading.ManualResetEvent(false);
+            var t = new System.Threading.Thread(() => HistoryStore.WithStoreLock(() => { held.Set(); release.WaitOne(20000); }));
+            t.Start(); held.WaitOne(5000);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            List<SnapshotInfo> view = null;
+            var loader = System.Threading.Tasks.Task.Run(() => view = h.LoadForView(DateTime.UtcNow));
+            var finished = loader.Wait(3000);
+            sw.Stop();
+            Check("history load while a snapshot holds the store lock: returns at once (no freeze)", finished && view != null, sw.ElapsedMilliseconds + " ms");
+            Check("history load while locked: lists the snapshot and the (not yet purged) bin entry", view != null && view.Any(s => !s.InBin) && view.Any(s => s.InBin));
+            Eq("history load while locked: the purge is postponed, nothing deleted", 1, h.ListBin().Count);
+            release.Set(); t.Join(5000);
+            view = h.LoadForView(DateTime.UtcNow);
+            Check("history load once the lock is free: the expired entry is purged", h.ListBin().Count == 0 && view.All(s => !s.InBin));
+            Check("history load: purge postponed is logged", File.ReadAllText(Path.Combine(Tmp, "test.log")).Contains("purge postponed"));
+            Eq("try purge with nothing expired: nothing locked, nothing purged", 0, h.TryPurgeBin(DateTime.UtcNow, 0).Count);
+        }
+
         static void CreatedDateTests()
         {
             var dir = WriteBp(Path.Combine(Tmp, "v13-created", "Unzipped"), Grid("g", "0", Block("MyObjectBuilder_CubeBlock", "LargeBlockArmorBlock", 0, 0, 0)));

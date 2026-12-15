@@ -285,8 +285,7 @@ namespace SEBlueprintOrganizer.Core
             {
                 foreach (var s in ListBin())
                 {
-                    var exp = s.ExpiresUtc;
-                    if (exp == null) { DateTime k; if (DateTime.TryParse(s.Created, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out k)) exp = k.AddDays(BinDays); }
+                    var exp = ExpiryOf(s);
                     if (exp == null || exp.Value > nowUtc.ToUniversalTime()) continue;
                     try
                     {
@@ -301,6 +300,41 @@ namespace SEBlueprintOrganizer.Core
             if (purged.Count > 0) Log.Info("Recycle bin: " + purged.Count + " expired entr" + (purged.Count == 1 ? "y" : "ies") + " purged");
             return purged;
         }
+
+        /// <summary>The expiry of a bin entry: its own, else kill time + 30 days; null when neither can be read.</summary>
+        static DateTime? ExpiryOf(SnapshotInfo s)
+        {
+            var exp = s.ExpiresUtc;
+            if (exp == null) { DateTime k; if (DateTime.TryParse(s.Created, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out k)) exp = k.AddDays(BinDays); }
+            return exp;
+        }
+
+        /// <summary>
+        /// v13 fix (History tab freeze): purges expired bin entries only when the store lock is free within <paramref name="waitMs"/>. The lock is
+        /// shared by every snapshot, restore and kill of the process (a 7-Zip run of a big blueprint holds it for many seconds), so a caller that must
+        /// not wait gets an empty list and the purge is postponed to the next call (logged). Nothing is locked when nothing has expired.
+        /// </summary>
+        public List<SnapshotInfo> TryPurgeBin(DateTime nowUtc, int waitMs = 0)
+        {
+            var now = nowUtc.ToUniversalTime();
+            if (!ListBin().Any(s => { var e = ExpiryOf(s); return e.HasValue && e.Value <= now; })) return new List<SnapshotInfo>();
+            if (!System.Threading.Monitor.TryEnter(Gate, Math.Max(0, waitMs))) { Log.Info("Recycle bin: purge postponed (a snapshot, restore or kill is running)"); return new List<SnapshotInfo>(); }
+            try { return PurgeBin(nowUtc); }
+            finally { System.Threading.Monitor.Exit(Gate); }
+        }
+
+        /// <summary>
+        /// v13 fix: what the History tab shows: every snapshot plus the recycle bin, newest first. Never waits for the store lock (listing reads only
+        /// the .json files; the purge is tried, see <see cref="TryPurgeBin"/>), so the tab never hangs behind a running snapshot.
+        /// </summary>
+        public List<SnapshotInfo> LoadForView(DateTime nowUtc, int purgeWaitMs = 0)
+        {
+            TryPurgeBin(nowUtc, purgeWaitMs);
+            return List().Concat(ListBin()).OrderByDescending(s => s.CreatedLocal).ThenByDescending(s => s.Id, StringComparer.Ordinal).ToList();
+        }
+
+        /// <summary>Runs <paramref name="a"/> while holding the store lock (tests: stands in for a long snapshot on another thread).</summary>
+        public static void WithStoreLock(Action a) { lock (Gate) a(); }
 
         /// <summary>
         /// v13 migration: moves an existing snapshot (an old "Before delete of" one in a family folder) into the recycle bin with the given expiry. The archive
