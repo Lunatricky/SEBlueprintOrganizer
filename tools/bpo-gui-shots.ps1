@@ -933,6 +933,7 @@ foreach ($d in $dialogs) {
 
 # ============ v12b: docked, filters, Abort mid-batch, end summary, Cancel dialogs ============
 function DupRows($g) { @($g.Rows | ? { $_.Tag -ne $null -and $_.Tag.GetType().Name -eq 'DupRow' }) }
+function AllCtl($c) { foreach ($x in $c.Controls) { $x; AllCtl $x } }   # v15: every control under $c (dialog texts sit in a scrolling area)
 function ChipLabels($bar) { @($bar.Controls | ? { $_ -is [System.Windows.Forms.Label] -and $_.AccessibleName -like 'Filter *' }) }
 function GapCheck($name, $head, $grid) {
   # HeadLayout is internal, so measure on screen: the top of the table minus the lowest visible control in the head
@@ -1044,7 +1045,7 @@ V12Check 'v12b: the end summary is shown' ($sum.Count -ge 1)
 $left = @($abortBps | ? { Test-Path $_ }).Count
 V12Check ("v12b: the batch stopped after the current blueprint (left: $left of 3)") ($left -ge 1 -and $left -lt 3)
 if ($sum.Count -ge 1) {
-  $txt = (@($sum[0].Controls | ? { $_ -is [System.Windows.Forms.Label] }) | % { $_.Text }) -join ' '
+  $txt = (@(AllCtl $sum[0] | ? { $_ -is [System.Windows.Forms.Label] }) | % { $_.Text }) -join ' '   # v15: the text sits in a scrolling area
   V12Check ('v12b: the summary says "Stopped after k of 3: … not started" (' + ($txt -replace '\s+', ' ') + ')') ($txt -match 'Stopped after \d of 3:.*not started')
   $sum[0].Location = New-Object System.Drawing.Point -20000, 100
   Shot $sum[0] '99-end-summary-stopped'
@@ -1167,7 +1168,7 @@ $oldNp = [Environment]::GetEnvironmentVariable('BPO_NO_PROMPT'); [Environment]::
 $script:killText = $null
 $tm = New-Object System.Windows.Forms.Timer; $tm.Interval = 300
 $tm.add_Tick({ foreach ($of in @([System.Windows.Forms.Application]::OpenForms)) { if ($of.GetType().Name -eq 'ChoiceDialog') { $tm.Stop(); $of.Location = New-Object System.Drawing.Point -20000, 100; [System.Windows.Forms.Application]::DoEvents()
-  $script:killText = (@(ButtonsOf $of | % { $_.Text }) -join '|') + '##' + ((@($of.Controls | ? { $_ -is [System.Windows.Forms.Label] }) | % { $_.Text }) -join ' ')
+  $script:killText = (@(ButtonsOf $of | % { $_.Text }) -join '|') + '##' + ((@(AllCtl $of | ? { $_ -is [System.Windows.Forms.Label] }) | % { $_.Text }) -join ' ')
   Shot $of '115-kill-confirm' | Out-Null
   (ButtonsOf $of | ? { $_.Text -eq 'Cancel' } | Select -First 1).PerformClick() } } })
 $kl = NewEntryList
