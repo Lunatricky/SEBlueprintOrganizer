@@ -122,7 +122,7 @@ namespace SEBlueprintOrganizer.Core.Tests
             p.DeleteBlueprints(list, msg => { if (++calls == 1) stop.Request(); }, stop, res);   // abort arrives while the first blueprint is being deleted
             Eq("delete: the first blueprint is deleted (it finishes), the rest not started", "1/3", res.Done + "/" + res.NotStarted);
             Check("delete: stopped", res.Stopped);
-            Check("delete: the deleted one is gone and has a snapshot", !Directory.Exists(dirs[0]) && h.List().Any(x => x.Blueprint == "Abort A"));
+            Check("delete: the deleted one is gone and has a snapshot", !Directory.Exists(dirs[0]) && h.List().Concat(h.ListBin()).Any(x => x.Blueprint == "Abort A"));   // v13: a kill goes to the recycle bin
             Check("delete: the others are still there, untouched", dirs.Skip(1).All(Directory.Exists));
             Eq("delete: summary", "Stopped after 1 of 4: 1 done, 0 skipped, 3 not started", res.Summary());
 

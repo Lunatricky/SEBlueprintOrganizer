@@ -88,6 +88,14 @@ namespace SEBlueprintOrganizer.Core.Tests
                 new KeyValuePair<string, Action>("KeptSnapshots", KeptSnapshotTests),
                 new KeyValuePair<string, Action>("ManualFamilies", ManualFamilyTests),
                 new KeyValuePair<string, Action>("FamilySuggest", FamilySuggestTests),
+                new KeyValuePair<string, Action>("v13 FamilyOptOut", FamilyOptOutTests),
+                new KeyValuePair<string, Action>("v13 FamilyCandidates", FamilyCandidateTests),
+                new KeyValuePair<string, Action>("v13 PossibleCopies", PossibleCopiesTests),
+                new KeyValuePair<string, Action>("v13 GroupSplit", GroupSplitTests),
+                new KeyValuePair<string, Action>("v13 RecycleBin", RecycleBinTests),
+                new KeyValuePair<string, Action>("v13 CreatedDate", CreatedDateTests),
+                new KeyValuePair<string, Action>("v13 FamilySnapshots", FamilySnapshotTests),
+                new KeyValuePair<string, Action>("v13 FamilyMigration", FamilyMigrationTests),
             };
             foreach (var t in tests)
             {

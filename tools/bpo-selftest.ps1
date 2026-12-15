@@ -4,11 +4,13 @@
      history = sandbox\Blueprints\.history, IngameScriptsDir = sandbox\scripts),
    - copies a few real blueprints and the FS manifest + recipe.json into the sandbox (read-only from the source),
    - checks the real source blueprints are byte-identical afterwards.
-  Usage: powershell -ExecutionPolicy Bypass -File tools\bpo-selftest.ps1 [-Exe src\SEBlueprintOrganizer\bin\Debug\SEBlueprintOrganizer.exe] [-Format auto|zip|7z]
+  Usage: powershell -ExecutionPolicy Bypass -File tools\bpo-selftest.ps1 [-Exe src\SEBlueprintOrganizer\bin\Debug\SEBlueprintOrganizer.exe] [-Format auto|zip|7z] [-NoDialogs]
+  -NoDialogs skips the dialog-audit checks (they create window handles off-screen; use it while someone is working at the PC).
 #>
 param(
   [string]$Exe = "$PSScriptRoot\..\src\SEBlueprintOrganizer\bin\Debug\SEBlueprintOrganizer.exe",
-  [string]$Format = "auto"
+  [string]$Format = "auto",
+  [switch]$NoDialogs
 )
 $ErrorActionPreference = 'Stop'
 $script:fail = 0; $script:pass = 0
@@ -683,10 +685,12 @@ $r = Run @('dupes', '--parts', '--no-refresh')
 Check "v12b dupes --parts: counts same family (Part of) and different family (Docked in)" ($r.Out -match 'same family \("Part of"\): 1\s+different family \("Docked in"\): 1') $r.Out
 
 # ---- v12: every dialog has a Cancel button; Esc / ✕ = Cancel; Cancel is not the default unless destructive ----
+if ($NoDialogs) { Write-Host "SKIP  dialog-audit checks (-NoDialogs: no window handles, not even off-screen)" -ForegroundColor Yellow } else {
 $r = Run @('dialog-audit')
 Check "v12 dialogs: dialog-audit passes (every dialog has Cancel, Esc/✕ = Cancel)" ($r.Code -eq 0 -and $r.Out -match '0 break the Cancel rule') $r.Out
 Check "v12c head rows: buttons in a head row share Top and Height, the search box and filter labels are centred (Duplicates, History, Projections)" ($r.Code -eq 0 -and $r.Out -match '9 head rows checked, 0 break the head-row rule') $r.Out
 Check "v12 dialogs: 'Clean up first?' has Cancel next to Clean up first and Continue anyway" ($r.Out -match 'Clean up first\? \(CleanupAdviceDialog\).*\r?\n\s+buttons:.*Cancel') $r.Out
+}
 $srcDir = Join-Path $PSScriptRoot '..\src\SEBlueprintOrganizer'
 if (Test-Path $srcDir) {
   $choiceMb = @(Get-ChildItem $srcDir -Recurse -Filter *.cs | Select-String -Pattern 'MessageBoxButtons\.(YesNo|OKCancel|YesNoCancel|RetryCancel|AbortRetryIgnore)')
@@ -706,11 +710,56 @@ Check "v12e family merge: the family list shows the family" ($r.Code -eq 0 -and 
 $r = Run @('family', 'merge', 'Ships/Bushy v2test', '--into', 'Zed Hand Family')
 Check "v12e family merge again: nothing to change" ($r.Code -eq 0 -and $r.Out -match 'Nothing to change') $r.Out
 $r = Run @('family', 'suggest', '--name', 'zzzz-no-such')
-Check "v12e family suggest: read only, runs, never merges anything" ($r.Code -eq 0 -and $r.Out -match 'possible famil') $r.Out
+Check "v12e family suggest: read only, runs, never merges anything" ($r.Code -eq 0 -and $r.Out -match 'possible copies groups') $r.Out
 $r = Run @('family', 'unmerge', 'Ships/Bushy v2test')
 Check "v12e family unmerge: the override is gone again" ($r.Code -eq 0 -and $r.Out -match '1 blueprint changed' -and -not ((Get-Content $fmNotes -Raw) -match 'familyOverride')) $r.Out
 $r = Run @('family', 'unmerge', 'Ships/Bushy v2test')
 Check "v12e family unmerge again: nothing to change" ($r.Code -eq 0 -and $r.Out -match 'Nothing to change') $r.Out
+
+# ---- v13: user-made families, copies, Kill into the recycle bin, the Created date ----
+function NotesHashes { @(Get-ChildItem $local -Recurse -Filter bpo-notes.json | ForEach-Object { $_.FullName + '|' + (Hash $_.FullName) }) -join "\n" }
+$r = Run @('family', 'add', 'Near/Frigate', 'Near/Totally different name', '--to', 'Zed Near Family', '--dry-run')
+Check "v13 family add --dry-run: preview only" ($r.Code -eq 0 -and $r.Out -match 'PREVIEW' -and -not ((Test-Path "$local\Near\Frigate\bpo-notes.json") -and ((Get-Content "$local\Near\Frigate\bpo-notes.json" -Raw) -match 'userFamily'))) $r.Out
+$fb = @(SnapIds)
+$r = Run @('family', 'add', 'Near/Frigate', 'Near/Totally different name', '--to', 'Zed Near Family')
+Check "v13 family add: userFamily in both notes files, each snapshotted first" ($r.Code -eq 0 -and $r.Out -match '2 blueprints changed' -and (Get-Content "$local\Near\Frigate\bpo-notes.json" -Raw) -match '"userFamily":\s*"Zed Near Family"' -and ([regex]::Matches($r.Out, 'Snapshot .*\(Before adding to family Zed Near Family\)')).Count -eq 2) $r.Out
+$r = Run @('dupes', '--families')
+Check "v13 family opt-out: the near pair of family members is no longer offered as NEAR" ($r.Code -eq 0 -and $r.Out -notmatch 'NEAR\s+Near/(Frigate|Totally different name)\b' -and $r.Out -notmatch 'keep\s+Near/(Frigate|Totally different name)\b') $r.Out
+$r = Run @('family', 'add', 'Near/Rover_3', 'Near/Rover_4', '--to', 'Zed Rover Family')
+$r2 = Run @('dupes', '--families')
+Check "v13 family opt-out: _1 / (2) suffix copies of a member are still flagged" ($r.Code -eq 0 -and $r2.Out -match 'NEAR\s+Near/Rover_3') $r2.Out
+$r = Run @('family', 'candidates', 'Near/Frigate V2')
+Check "v13 family candidates: name-related family offered with a %" ($r.Code -eq 0 -and $r.Out -match 'Zed Near Family · \d+ %') $r.Out
+$r = Run @('family', 'remove', 'Near/Frigate', 'Near/Totally different name', 'Near/Rover_3', 'Near/Rover_4')
+Check "v13 family remove: userFamily gone" ($r.Code -eq 0 -and $r.Out -match '4 blueprints changed' -and -not ((Get-Content "$local\Near\Frigate\bpo-notes.json" -Raw) -match 'userFamily')) $r.Out
+# migration dry run: lists the manual merge with a recommendation, writes nothing
+$null = Run @('family', 'merge', 'Ships/Bushy v2test', '--into', 'Zed Hand Family')
+$nh = NotesHashes; $fb = @(SnapIds)
+$r = Run @('family', 'migrate')
+Check "v13 family migrate (dry run): lists the manual merge with a recommendation and writes nothing" ($r.Code -eq 0 -and $r.Out -match 'DRY RUN: nothing written' -and $r.Out -match 'Ships/Bushy v2test\s+merged into "Zed Hand Family".*-> (FAMILY|COPIES)' -and (NotesHashes) -eq $nh -and @(NewSnaps $fb).Count -eq 0) $r.Out
+$r = Run @('family', 'migrate', '--as-family', 'Ships/Bushy v2test', '--apply')
+Check "v13 family migrate --apply: snapshot first, familyOverride -> userFamily" ($r.Code -eq 0 -and (Get-Content $fmNotes -Raw) -match '"userFamily":\s*"Zed Hand Family"' -and -not ((Get-Content $fmNotes -Raw) -match 'familyOverride') -and @(SnapTriggers (NewSnaps $fb) | Where-Object { $_ -match 'Before family migration' }).Count -eq 1) $r.Out
+$null = Run @('family', 'remove', 'Ships/Bushy v2test')
+# Kill -> recycle bin -> restore; an expired entry is purged when the app starts (logged)
+$r = Run @('delete', 'Near/Other', '--yes')
+$binZips = @(Get-ChildItem "$hist\.bin" -Recurse -File -Include *.zip, *.7z -ErrorAction SilentlyContinue)
+Check "v13 kill: the blueprint is gone and its snapshot is in .history\.bin" ($r.Code -eq 0 -and -not (Test-Path "$local\Near\Other") -and $binZips.Count -ge 1) $r.Out
+$r = Run @('bin', 'list')
+Check "v13 bin list: shows the killed blueprint and its expiry" ($r.Code -eq 0 -and $r.Out -match 'Near/Other\s+killed .* expires \d{4}-\d\d-\d\d' -and $r.Out -match 'purged 30 days after the kill') $r.Out
+$r = Run @('bin', 'restore', 'Near/Other')
+Check "v13 bin restore: the blueprint is back" ($r.Code -eq 0 -and (Test-Path "$local\Near\Other\bp.sbc")) $r.Out
+$r = Run @('delete', 'Near/Frigate part', '--yes')
+$meta = Get-ChildItem "$hist\.bin" -Recurse -Filter *.json | Where-Object { (Get-Content $_.FullName -Raw) -match 'Frigate part' } | Select-Object -First 1
+$mj = Get-Content $meta.FullName -Raw | ConvertFrom-Json; $mj.expires = '2020-01-01T00:00:00Z'
+[IO.File]::WriteAllText($meta.FullName, ($mj | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding $false))
+$r = Run @('bin', 'list')
+$logTxt = Get-Content "$sb\app\data\bpo.log" -Raw
+Check "v13 recycle bin: an expired entry is purged on the next start, and logged" ($r.Code -eq 0 -and $r.Out -notmatch 'Near/Frigate part\s+killed' -and @(Get-ChildItem (Split-Path $meta.FullName) -Filter ([IO.Path]::GetFileNameWithoutExtension($meta.Name) + '.*')).Count -eq 0 -and -not (Test-Path $meta.FullName) -and $logTxt -match 'Recycle bin: purged') $r.Out
+# Created date = the oldest of folder created, bp.sbc created, bp.sbc modified
+WriteBp9 "$local\Near\Old date" 7201 (7301..7310)
+(Get-Item "$local\Near\Old date\bp.sbc").LastWriteTime = [datetime]'2020-03-04 05:06:00'
+$r = Run @('list', '--name', 'Old date')
+Check "v13 Created date: the older bp.sbc modified time wins over a new folder" ($r.Code -eq 0 -and $r.Out -match 'Old date\s+2020-03-04 05:06') $r.Out
 
 # ---------------- real blueprints untouched ----------------
 $same = $true; foreach ($k in $before.Keys) { if (-not (Test-Path $k) -or (Hash $k) -ne $before[$k]) { $same = $false; Write-Host "changed: $k" } }
