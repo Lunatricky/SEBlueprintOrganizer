@@ -58,7 +58,7 @@ namespace SEBlueprintOrganizer
             _single = targets.Count == 1;
             var plan = UpdatePlan.Build(targets, Codes);
             Text = "Update scripts";
-            Dlg.Sizable(this, 1100, 760);
+            Dlg.Sizable(this, 1100, 900);
 
             var top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Theme.Bg };
             top.Controls.Add(Dlg.Title(_single ? "Update scripts · " + targets[0].Name : "Update scripts · " + UpdatePlan.Summary(plan) + (Codes != null ? "  (" + string.Join(", ", Codes) + ")" : "")));
@@ -69,12 +69,12 @@ namespace SEBlueprintOrganizer
 
             var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 8, BackColor = Theme.Bg };
             body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            body.RowStyles.Add(new RowStyle(SizeType.Percent, 26));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute, _single ? 92 : 120)); // v14: header + about 3 script rows (one blueprint) or 4 blueprint rows
             body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            body.RowStyles.Add(new RowStyle(SizeType.Percent, 28));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 136)); // v14: header + about 5 PB rows
             body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            body.RowStyles.Add(new RowStyle(SizeType.Percent, 46));
+            body.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             if (_single)
             {
@@ -124,6 +124,7 @@ namespace SEBlueprintOrganizer
             var pbh = new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = Theme.Bg, Margin = new Padding(0, 8, 0, 8) };
             pbh.Controls.Add(new Label { Text = "Programmable blocks per script", AutoSize = true, ForeColor = Theme.Txt, Font = Theme.UiBold, Margin = new Padding(0, 0, 8, 0) });
             _pbNote = new Label { Name = "pbNote", Text = "", AutoSize = true, ForeColor = Theme.Dim, Margin = new Padding(0, 3, 8, 0) };
+            new ToolTip().SetToolTip(_pbNote, "Tagged PBs, exact, build stamp and likely matches are selected; possible matches and projected copies of the ship's main grid are listed, not selected. Select a row to change it for this update.");
             pbh.Controls.Add(_pbNote);
             body.Controls.Add(pbh, 0, 2);
             _pbs = Dlg.Grid(); _pbs.Name = "pbs"; _pbs.AccessibleName = "Programmable blocks per script";
@@ -453,12 +454,12 @@ namespace SEBlueprintOrganizer
             {
                 var on = Edits.IsPbSelected(e.Path, c);
                 var note = !on && c.Why != null ? c.Why : on && !c.DefaultSelected ? "selected by you (not by default)" : !on && c.DefaultSelected ? "left out by you" : "";
-                var i = _pbs.Rows.Add(on, c.Code, "#" + c.Pb + " " + c.Name, c.Projected ? c.Where : "live", c.Reason + (c.Match == null ? " (100%)" : ""), note);
+                var i = _pbs.Rows.Add(on, c.Code, "#" + c.Pb + " " + c.Name, c.Projected ? c.Where : "live", c.Reason + (c.Reason != null && c.Reason.Contains("%") ? "" : " (" + c.Pct + "%)"), note);
                 _pbs.Rows[i].Tag = c;
             }
             if (cands.Count == 0) _pbs.Rows.Add(false, "", r.Codes.Count == 0 ? (r.Message ?? "No script found on this blueprint.") : "No PB found for " + string.Join(", ", r.Codes.Select(c => c.Code)) + ".", "", "", "");
             var sel = cands.Count(c => Edits.IsPbSelected(e.Path, c));
-            _pbNote.Text = Plural.N(sel, "PB") + " selected of " + cands.Count + " listed (tagged, exact and likely are selected; possible matches and projected copies of the ship's main grid are listed, not selected)"
+            _pbNote.Text = Plural.N(sel, "PB") + " selected of " + cands.Count + " listed"
                 + (r.NestedStripped > 0 ? " · will strip " + r.NestedText + " first (after the snapshot)" : "");
         }
 

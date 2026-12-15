@@ -113,7 +113,7 @@ namespace SEBlueprintOrganizer.Core
             public int Nested;
             public int Blocks;
             public List<ProjectorRow> Rows = new List<ProjectorRow>();
-            public string Text { get { return Removed == 0 ? "no nested projections" : Plural.N(Removed, "nested projection") + (Nested > Removed ? " (" + Nested + " with the ones inside them)" : "") + ", " + Blocks.ToString("N0") + " projected blocks"; } }
+            public string Text { get { return Removed == 0 ? "no nested projections" : Plural.N(Removed, "nested projection") + (Nested > Removed ? " (" + Nested + " with the ones inside them)" : "") + ", " + Blocks.ToString("N0") + (Blocks == 1 ? " projected block" : " projected blocks"); } }
         }
 
         /// <summary>

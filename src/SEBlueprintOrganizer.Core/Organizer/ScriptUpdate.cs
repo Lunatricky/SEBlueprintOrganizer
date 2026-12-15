@@ -169,7 +169,7 @@ namespace SEBlueprintOrganizer.Core
         public int Edited;
         /// <summary>v14: nested projections stripped (or to strip, in a preview): the outermost ones, all of them, their projected blocks.</summary>
         public int NestedStripped, NestedProjections, NestedBlocks;
-        public string NestedText { get { return NestedStripped == 0 ? "no nested projections" : Plural.N(NestedStripped, "nested projection") + (NestedProjections > NestedStripped ? " (" + NestedProjections + " with the ones inside them)" : "") + ", " + NestedBlocks.ToString("N0") + " projected blocks"; } }
+        public string NestedText { get { return NestedStripped == 0 ? "no nested projections" : Plural.N(NestedStripped, "nested projection") + (NestedProjections > NestedStripped ? " (" + NestedProjections + " with the ones inside them)" : "") + ", " + NestedBlocks.ToString("N0") + (NestedBlocks == 1 ? " projected block" : " projected blocks"); } }
         public List<CodeUpdate> Codes = new List<CodeUpdate>();
         public List<CdMergeRow> Merge = new List<CdMergeRow>();
         public bool Ok { get { return Status == "Updated" || Status == "Preview" || Status == "Linked" || Status == "Unlinked" || Status == "Unchanged"; } }

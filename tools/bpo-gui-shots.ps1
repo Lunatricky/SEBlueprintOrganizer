@@ -1282,7 +1282,7 @@ $fsPb2 = @($nx.SelectNodes("//*[local-name()='MyObjectBuilder_CubeBlock']") | Wh
 function NEl($n, $text) { $e = $nx.CreateElement($n, $gns); if ($text -ne $null) { $e.InnerText = $text }; $e }
 function PbCopy($name) { $c = $fsPb2.CloneNode($true); $c.SelectSingleNode("*[local-name()='CustomName']").InnerText = $name; $c }
 function ProjGrid($name, $blocks) { $g = NEl 'MyObjectBuilder_CubeGrid'; [void]$g.AppendChild((NEl 'DisplayName' $name)); $cb = NEl 'CubeBlocks'; foreach ($b in $blocks) { [void]$cb.AppendChild($b) }; [void]$g.AppendChild($cb); $g }
-function ProjBlock($name, $x, $grids) { $p = $fsPb2.CloneNode($false); $p.SetAttribute('type', $xsi, 'MyObjectBuilder_Projector'); [void]$p.AppendChild((NEl 'SubtypeName' 'LargeProjector')); $mn = NEl 'Min'; $mn.SetAttribute('x', [string]$x); $mn.SetAttribute('y', '5'); $mn.SetAttribute('z', '0'); [void]$p.AppendChild($mn); [void]$p.AppendChild((NEl 'CustomName' $name)); $pg = NEl 'ProjectedGrids'; foreach ($g in $grids) { [void]$pg.AppendChild($g) }; [void]$p.AppendChild($pg); [void]$p.AppendChild((NEl 'KeepProjection' 'true')); $p }
+function ProjBlock($name, $x, $grids) { $p = $fsPb2.CloneNode($false); [void]$p.SetAttribute('type', $xsi, 'MyObjectBuilder_Projector'); [void]$p.AppendChild((NEl 'SubtypeName' 'LargeProjector')); $mn = NEl 'Min'; $mn.SetAttribute('x', [string]$x); $mn.SetAttribute('y', '5'); $mn.SetAttribute('z', '0'); [void]$p.AppendChild($mn); [void]$p.AppendChild((NEl 'CustomName' $name)); $pg = NEl 'ProjectedGrids'; foreach ($g in $grids) { [void]$pg.AppendChild($g) }; [void]$p.AppendChild($pg); [void]$p.AppendChild((NEl 'KeepProjection' 'true')); $p }
 $nauOk = $fsPb2 -ne $null
 if ($nauOk) {
   $fsPb2.SelectSingleNode("*[local-name()='CustomName']").InnerText = 'Flight computer'
@@ -1303,7 +1303,7 @@ if ($nauOk) {
   V14Check 'Update dialog: the copy on the projected main grid is listed, not selected, and says why' ($copy -ne $null -and $copy.Cells['tick'].Value -ne $true -and ([string]$copy.Cells['note'].Value) -match 'main grid')
   V14Check 'Update dialog: a PB inside the nested projection is not listed' (@($rows | Where-Object { $_.Tag.Name -eq 'Deep PB' }).Count -eq 0)
   V14Check ('Update dialog: says how many nested projections will be stripped (' + $pbNote.Text + ')') ($pbNote.Text -match 'will strip 1 nested projection')
-  V14Check ('Update dialog: no tab per projector (' + ($udTabs.Titles -join ' | ') + ')') (@($udTabs.Titles | Where-Object { $_ -match 'Projector' }).Count -eq 0)
+  V14Check ('Update dialog: no tab per projector (' + ($udTabs.Titles -join ' | ') + ')') (@($udTabs.Titles | Where-Object { $_ -cmatch 'Projector' }).Count -eq 0)
   $projRows = @($mg.Rows | Where-Object { $_.Tag -ne $null -and $_.Tag.Projected })
   if ($udTabs.Visible) { for ($i = 0; $i -lt $udTabs.Titles.Count; $i++) { if ($udTabs.Titles[$i] -match 'in projectors') { $udTabs.SelectedIndex = $i; Pump 400 } }; $projRows = @($mg.Rows | Where-Object { $_.Tag -ne $null -and $_.Tag.Projected }) }
   V14Check ('Update dialog: the projected PB''s Custom Data rows are under the script, labelled in Projector (' + (@($projRows | ForEach-Object { $_.Cells['block'].Value } | Select-Object -Unique) -join ', ') + ')') ($projRows.Count -gt 0 -and @($projRows | Where-Object { ([string]$_.Cells['block'].Value) -notmatch 'in Projector Missile bay$' }).Count -eq 0)
@@ -1317,7 +1317,8 @@ if ($nauOk) {
   Shot $ud '128-update-pb-selected-by-you'
   $ud.Close(); $ud.Dispose(); Pump 300
   # Find blueprints: Tag selected only (local projects)
-  $fres = (SInv $gf.GetMethod('Find') @($nmList, $src, $projects, 0.3))
+  $fsrc = (SInv $gf.GetMethod('ForProject') @($pusher, $s.Find('FS'), $null))
+  $fres = (SInv $gf.GetMethod('Find') @($nmList, $fsrc, $projects, 0.3))
   $d = [Activator]::CreateInstance($exe.GetType('SEBlueprintOrganizer.FindGridsDialog'), @($f, $fres)); (NA $d) | Out-Null; $d.Show($f); Pump 1500
   $tagB = FieldRaw $d '_tag'
   V14Check ('Find blueprints: a local project has "Tag selected only" (' + $tagB.Text + ')') ($tagB -ne $null -and $tagB.Visible -and $tagB.Enabled -and $tagB.Text -match '^Tag \d+ PBs? only')
