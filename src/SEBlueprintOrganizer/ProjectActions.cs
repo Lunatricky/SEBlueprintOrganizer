@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -174,9 +174,9 @@ namespace SEBlueprintOrganizer
             var root = _root.Text.Trim();
             _g.Rows.Clear();
             if (!Directory.Exists(root)) { _note.Text = "Folder not found: " + root; Sync(); return; }
-            UseWaitCursor = true;
+            BusyCursor.On(this);
             try { _found = ProjectFinder.Scan(root, S); }
-            finally { UseWaitCursor = false; }
+            finally { BusyCursor.Off(this); }
             foreach (var f in _found)
             {
                 var state = f.Added ? "already open" : f.CodeTaken ? "code " + f.Code + " is already used" : f.ManifestError != null ? f.ManifestError : f.Mdk == "plain" ? "no MDK (plain project)" : "";

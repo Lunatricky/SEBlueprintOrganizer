@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
@@ -478,7 +478,7 @@ namespace SEBlueprintOrganizer
                 !ChoiceDialog.YesCancel(this, "This empties the Custom Data of EVERY block in the blueprint, including other scripts' settings and GPS libraries.\n\nTo remove only " + d.Code + "'s own sections, unselect \"Wipe ALL\" and keep \"Clear this script's Custom Data\".\n\nWipe everything?", "Wipe ALL Custom Data?", true, "Wipe everything"))
                 return;
             var mode = CdMode;
-            Cursor = Cursors.WaitCursor;
+            BusyCursor.On(this);
             try
             {
                 var res = P.Push(new PushOptions { Code = d.Code, Blueprint = dir, CustomData = mode }, new GuiDecider(this));
@@ -490,7 +490,7 @@ namespace SEBlueprintOrganizer
                 Log.Error(ex.Message);
                 MessageBox.Show(this, ex.Message, "Push", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
-            finally { Cursor = Cursors.Default; if (mode == CustomDataMode.WipeAll) _chkWipe.Checked = false; RefreshPush(); }
+            finally { BusyCursor.Off(this); if (mode == CustomDataMode.WipeAll) _chkWipe.Checked = false; RefreshPush(); }
         }
 
         void PushOther()
@@ -537,7 +537,7 @@ namespace SEBlueprintOrganizer
                 if (f.ShowDialog(this) != DialogResult.OK || f.Selected.Count == 0) { Log.Info(bp.Name + ": copy ready, push skipped"); return; }
                 indices = f.Selected.Select(b => b.Index).ToList();
             }
-            Cursor = Cursors.WaitCursor;
+            BusyCursor.On(this);
             try
             {
                 var res = P.Push(new PushOptions { Code = proj.Code, Blueprint = dir, CustomData = CdMode, PickIndices = indices }, new GuiDecider(this));
@@ -549,7 +549,7 @@ namespace SEBlueprintOrganizer
                 Log.Error(ex.Message);
                 MessageBox.Show(this, ex.Message, "Push", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
-            finally { Cursor = Cursors.Default; }
+            finally { BusyCursor.Off(this); }
         }
 
         void ToggleWatcher()

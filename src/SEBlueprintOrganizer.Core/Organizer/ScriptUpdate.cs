@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -132,12 +132,15 @@ namespace SEBlueprintOrganizer.Core
 
         /// <summary>Update every blueprint in turn. codesFor (optional) gives the scripts to update on each one (null = the options' codes);
         /// all scripts of one blueprint are written in one pass with one snapshot.</summary>
-        public List<GridUpdateResult> UpdateAll(IEnumerable<string> dirs, UpdateOptions o, Action<GridUpdateResult> progress = null, Func<string, List<string>> codesFor = null)
+        public List<GridUpdateResult> UpdateAll(IEnumerable<string> dirs, UpdateOptions o, Action<GridUpdateResult> progress = null, Func<string, List<string>> codesFor = null, Action<int, string> starting = null)
         {
             var res = new List<GridUpdateResult>();
+            var i = 0;
             foreach (var d in dirs)
             {
                 GridUpdateResult r;
+                if (starting != null) starting(i, d);   // v13: the status bar says which blueprint is being updated before the work starts
+                i++;
                 try
                 {
                     var oo = o;

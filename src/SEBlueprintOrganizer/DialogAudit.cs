@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -191,6 +191,31 @@ namespace SEBlueprintOrganizer
         /// window handle (checked) and never shows anything, so it is safe while someone is working at the PC. 0 = every editable combo is framed
         /// and nothing covers a frame.
         /// </summary>
+        /// <summary>v13: BusyCursor.Off clears the wait cursor everywhere, also on a grid that kept it as its own Cursor (no window handles).</summary>
+        public static int CursorAudit()
+        {
+            var bad = 0;
+            using (var f = new Form())
+            {
+                var g = new DataGridView { Name = "grid" };
+                var inner = new Panel(); var g2 = new DataGridView { Name = "nested" }; inner.Controls.Add(g2);
+                f.Controls.Add(g); f.Controls.Add(inner);
+                BusyCursor.On(f);
+                if (!f.UseWaitCursor || g.Cursor != Cursors.WaitCursor) { bad++; Console.WriteLine("FAIL  On: the form and its grids show the wait cursor"); }
+                g.Cursor = Cursors.WaitCursor; g2.Cursor = Cursors.WaitCursor;   // what a DataGridView stores when the cursor changes while UseWaitCursor is on
+                f.UseWaitCursor = false;
+                var before = BusyCursor.Stuck(f).Count;
+                if (before != 2) { bad++; Console.WriteLine("FAIL  the stuck-grid case is not reproduced (" + before + " stuck)"); }
+                BusyCursor.On(f); BusyCursor.Off(f);
+                var after = BusyCursor.Stuck(f);
+                if (f.UseWaitCursor || after.Count > 0) { bad++; Console.WriteLine("FAIL  Off left the wait cursor on: " + string.Join(", ", after)); }
+                if (Descendants(f).Any(c => c.IsHandleCreated) || f.IsHandleCreated) { bad++; Console.WriteLine("FAIL  a window handle was created"); }
+                Console.WriteLine("stuck before Off: " + before + ", after Off: " + after.Count);
+            }
+            Console.WriteLine(bad == 0 ? "cursor audit: 0 problems" : "cursor audit: " + bad + " problems");
+            return bad == 0 ? 0 : 1;
+        }
+
         public static int ComboAudit()
         {
             var handles = 0;

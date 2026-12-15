@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
@@ -169,7 +169,9 @@ namespace SEBlueprintOrganizer
             var gen = ++_previewGen;
             var o = MakeOptions(true);
             var dir = T[0].Path;
-            UseWaitCursor = true;
+            BusyCursor.On(this);
+            _codes.Rows.Clear(); _codes.Rows.Add("", "Reading " + T[0].Name + (T[0].SbcSize > 0 ? " (" + BlueprintIndex.FormatBytes(T[0].SbcSize) + ")" : "") + " for the preview…", "", "", "");
+            if (_mergeNote != null) _mergeNote.Text = "Reading the blueprint…";
             Task.Run(() =>
             {
                 GridUpdateResult r = null; Exception err = null;
@@ -179,7 +181,7 @@ namespace SEBlueprintOrganizer
                     BeginInvoke((Action)(() =>
                     {
                         if (IsDisposed || gen != _previewGen) return;
-                        UseWaitCursor = false;
+                        BusyCursor.Off(this);
                         _codes.Rows.Clear(); _merge.Rows.Clear();
                         if (err != null) { _codes.Rows.Add("", "Preview failed: " + err.Message, "", "", ""); return; }
                         if (r.Codes.Count == 0) _codes.Rows.Add("", r.Message ?? "No tagged PB on this blueprint.", "", r.Status, "");
@@ -346,7 +348,7 @@ namespace SEBlueprintOrganizer
             var codes = _code.SelectedIndex > 0 ? new[] { (string)_code.SelectedItem } : null;
             var dir = E.Path;
             var s = F.S;
-            UseWaitCursor = true;
+            BusyCursor.On(this);
             _checks.Rows.Clear();
             _checks.Rows.Add("", "", "Reading…", "");
             Task.Run(() =>
@@ -360,7 +362,7 @@ namespace SEBlueprintOrganizer
         void Show(StaticReport r, Exception err)
         {
             if (IsDisposed) return;
-            UseWaitCursor = false;
+            BusyCursor.Off(this);
             _checks.Rows.Clear(); _foreign.Items.Clear();
             if (err != null || r.Error != null) { _checks.Rows.Add("✗", "", "Static test", err != null ? err.Message : r.Error); _when.Text = ""; return; }
             foreach (var c in r.Checks) { var i = _checks.Rows.Add(c.Mark, c.Code ?? "", c.Name, c.Result); _checks.Rows[i].Tag = c; }

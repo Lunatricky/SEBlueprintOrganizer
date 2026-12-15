@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -364,7 +364,7 @@ namespace SEBlueprintOrganizer
         internal void Bg<T>(string what, Func<T> work, Action<T> done)
         {
             _busy++;
-            UseWaitCursor = true;
+            BusyCursor.On(this);
             SetStatus(what + "…");
             Task.Run(() =>
             {
@@ -374,13 +374,13 @@ namespace SEBlueprintOrganizer
                 {
                     BeginInvoke((Action)(() =>
                     {
-                        _busy--; if (_busy <= 0) { _busy = 0; UseWaitCursor = false; }
+                        _busy--; if (_busy <= 0) { _busy = 0; BusyCursor.Off(this); }   // v13: Off also clears a wait cursor a grid kept
                         if (IsDisposed) return;
                         if (err != null) { Error(err); return; }
                         try { done(r); } catch (Exception ex) { Error(ex); }
                     }));
                 }
-                catch { }
+                catch { _busy = 0; }   // v13: the form is gone (no handle to come back to)
             });
         }
 
@@ -1257,13 +1257,13 @@ namespace SEBlueprintOrganizer
                 Func<string, List<string>> codesFor = codes == null ? (Func<string, List<string>>)null : dir => UpdatePlan.CodesFor(byDir[dir], codes);
                 var n = 0;
                 Bg("Updating scripts in " + Plural.N(dirs.Count, "blueprint"),
-                    () => Up.UpdateAll(dirs, o, r => Progress("Updated " + (++n) + " of " + dirs.Count + ": " + r), codesFor),
+                    () => Up.UpdateAll(dirs, o, r => { ++n; }, codesFor, (i, dir) => Progress("Updating scripts in " + (i + 1) + " of " + dirs.Count + ": " + Path.GetFileName(dir) + " (snapshot, write, read back)…")),
                     results =>
                     {
                         var ok = results.Count(r => r.Ok);
                         SetStatus("Update scripts: " + ok + " of " + results.Count + " ok");
                         using (var rd = new ResultsDialog(results)) rd.ShowDialog(this);
-                        RefreshIndex();
+                        RefreshIndex();   // says "Indexing …" (re-reads the updated blueprints)
                     });
             }
         }

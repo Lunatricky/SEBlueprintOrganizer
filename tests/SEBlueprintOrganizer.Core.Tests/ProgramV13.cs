@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -197,6 +197,20 @@ namespace SEBlueprintOrganizer.Core.Tests
             var moved = h.MoveToBin(h.Find(legacy.Id), DateTime.UtcNow.AddDays(30));
             Check("migration: an old delete snapshot moves into the bin with an expiry", moved.InBin && h.ListBin().Count == 1 && h.List().All(s => s.Blueprint != "Old gone") && moved.ExpiresUtc.HasValue);
             Check("migration: it can still be restored", File.Exists(Path.Combine(p.RestoreDeleted("Old gone"), "bp.sbc")));
+        }
+
+        /// <summary>v13: Update scripts tells the status bar which blueprint it starts on, before the work, also when one fails.</summary>
+        static void UpdateAllStatusTests()
+        {
+            var root = Path.Combine(Tmp, "v13-updstatus");
+            var h = Store(root);
+            var up = new ScriptUpdater(null, h);
+            var seen = new List<string>(); var done = new List<string>();
+            var dirs = new List<string> { Path.Combine(h.LocalRoot, "Missing one"), Path.Combine(h.LocalRoot, "Missing two") };
+            var res = up.UpdateAll(dirs, new UpdateOptions(), r => done.Add(r.Name), null, (i, d) => seen.Add(i + ":" + Path.GetFileName(d) + ":" + done.Count));
+            Eq("update all: one result per blueprint", 2, res.Count);
+            Check("update all: starting is called before each blueprint with its index (0, 1) and before its result", seen.SequenceEqual(new[] { "0:Missing one:0", "1:Missing two:1" }), string.Join(" | ", seen));
+            Check("update all: a failing blueprint still reports and the next one starts", done.Count == 2);
         }
 
         /// <summary>v13 fix: the History tab's load never waits behind a running snapshot (the store lock), and the purge is only postponed.</summary>

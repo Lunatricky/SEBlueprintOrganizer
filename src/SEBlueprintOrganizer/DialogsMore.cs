@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
@@ -164,7 +164,7 @@ namespace SEBlueprintOrganizer
                       + "\n\n" + kept + (prot.Length > 0 ? "\n" + prot : "")
                       + "\n\nFrees " + BlueprintIndex.FormatBytes(plan.Bytes) + " on disk. Each folder is snapshotted first to\n" + folder + "\n(about " + BlueprintIndex.FormatBytes(plan.EstimatedZipBytes) + "); the snapshots follow the family's retention (newest " + _pusher.History.KeepPerFamily + ").\nUndo with: bpo deleted restore <name>";
             if (!ChoiceDialog.YesCancel(this, msg, "Delete older versions?", true, "Snapshot and delete")) return;
-            Cursor = Cursors.WaitCursor;
+            BusyCursor.On(this);
             var stop = new BatchStop();
             var batch = new BatchResult<BpEntry>();
             var abort = ShowBatchAbort(stop);
@@ -176,7 +176,7 @@ namespace SEBlueprintOrganizer
                 MessageBox.Show(this, sum, "Families", MessageBoxButtons.OK, batch.Stopped ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
             }
             catch (Exception ex) { MessageBox.Show(this, ex.Message + "\n\nNothing was deleted without a checked snapshot.", "Delete failed", MessageBoxButtons.OK, MessageBoxIcon.Error); }
-            finally { HideBatchAbort(abort); Cursor = Cursors.Default; var _r = _index.RefreshAsync(); }
+            finally { HideBatchAbort(abort); BusyCursor.Off(this); var _r = _index.RefreshAsync(); }
         }
 
         /// <summary>v12: an Abort button shown at the bottom of the Families window while a batch delete runs (stops after the current blueprint).</summary>
@@ -417,7 +417,7 @@ namespace SEBlueprintOrganizer
 
         void Check()
         {
-            Cursor = Cursors.WaitCursor;
+            BusyCursor.On(this);
             try
             {
                 _opts.Code = _target.SelectedItem as string;
@@ -427,7 +427,7 @@ namespace SEBlueprintOrganizer
                 Show(_rep, null);
             }
             catch (Exception ex) { _summary.Text = ex.Message; _summary.ForeColor = Theme.Bad; }
-            finally { Cursor = Cursors.Default; }
+            finally { BusyCursor.Off(this); }
         }
 
         void Show(SetupReport r, ApplyResult applied)
@@ -500,7 +500,7 @@ namespace SEBlueprintOrganizer
         {
             if (_rep == null || !_rep.HasWrites) return;
             if (_rep.RequiredMissing > 0 && !ChoiceDialog.YesCancel(this, Plural.N(_rep.RequiredMissing, "required item") + (_rep.RequiredMissing == 1 ? " is" : " are") + " still missing (they need building in game).\n\nWrite the tags, Custom Data and notes file anyway?", "Apply anyway?", false, "Apply anyway")) return;
-            Cursor = Cursors.WaitCursor;
+            BusyCursor.On(this);
             try
             {
                 var ar = P.ApplySetup(_dir, _opts, false);
@@ -509,7 +509,7 @@ namespace SEBlueprintOrganizer
                 Show(_rep, ar);
             }
             catch (Exception ex) { MessageBox.Show(this, ex.Message, "Apply setup", MessageBoxButtons.OK, MessageBoxIcon.Error); }
-            finally { Cursor = Cursors.Default; Mem.Release(); }
+            finally { BusyCursor.Off(this); Mem.Release(); }
         }
     }
 
