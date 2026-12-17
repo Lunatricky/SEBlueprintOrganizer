@@ -87,9 +87,24 @@ namespace SEBlueprintOrganizer
             if (!_aligning.Add(row)) return;
             try
             {
+                // v16: the row's Layout event comes BEFORE the layout engine runs, so one pass reads the positions of the layout before (a button
+                // that wrapped for a moment kept the 8 px top margin of a wrapped line until something laid the row out again: the Clear nested
+                // projections button sat lower than Select all / Select none after its count changed). So: lay out, read the fresh positions,
+                // align, and repeat until a pass changes nothing (at most 4), with a last layout when the final pass still changed something.
+                var changed = true;
+                for (var pass = 0; pass < 4 && changed; pass++) { row.PerformLayout(); changed = AlignPass(row); }
+                if (changed) row.PerformLayout();
+            }
+            finally { _aligning.Remove(row); }
+        }
+
+        /// <summary>One alignment pass over the positions as they are now; true when a margin or a minimum size changed (the row then needs a layout).</summary>
+        static bool AlignPass(FlowLayoutPanel row)
+        {
+            {
                 var buttons = new List<Button>();
                 foreach (Control c in row.Controls) { var b = c as Button; if (b != null && OwnVisible(b)) buttons.Add(b); }
-                if (buttons.Count == 0) return;
+                if (buttons.Count == 0) return false;
                 var h = 0;
                 foreach (var b in buttons) h = Math.Max(h, b.Height);
                 var changed = false;
@@ -118,9 +133,8 @@ namespace SEBlueprintOrganizer
                         if (nm != m) { c.Margin = nm; changed = true; }
                     }
                 }
-                if (changed) row.PerformLayout();
+                return changed;
             }
-            finally { _aligning.Remove(row); }
         }
 
         /// <summary>

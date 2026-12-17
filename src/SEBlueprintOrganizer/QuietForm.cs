@@ -9,6 +9,7 @@ namespace SEBlueprintOrganizer
     /// activated, so automated runs never take the keyboard focus from whatever the user is doing.
     /// v15: every grid / list / tree added anywhere in the window gets the capped mouse wheel, and a resizable dialog gets its minimum size,
     /// right-edge anchors and its remembered size / splitters before it is shown, and remembers them when it closes (DialogLayout).
+    /// v16: a dialog whose owner is minimized opens centred on the owner's restore position (DialogLayout.CenterOverMinimizedOwner), for every dialog.
     /// </summary>
     public class QuietForm : Form
     {
@@ -21,6 +22,7 @@ namespace SEBlueprintOrganizer
             DialogLayout.Prepare(this);
             DialogLayout.Restore(this);
             base.OnLoad(e);   // centres a modal dialog on its owner, at the restored size
+            DialogLayout.CenterOverMinimizedOwner(this);   // v16: owner minimized: centred on its restore position, not in the screen corner
             DialogLayout.KeepOnScreen(this);
         }
 

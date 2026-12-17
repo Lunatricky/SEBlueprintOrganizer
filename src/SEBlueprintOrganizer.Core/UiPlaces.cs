@@ -64,6 +64,28 @@ namespace SEBlueprintOrganizer.Core
             h = Math.Min(Math.Max(h, minH), Math.Max(areaH, 1));
         }
 
+        /// <summary>
+        /// v16: where a dialog goes over an owner rectangle: centred on it, then moved so the whole dialog is inside the screen's working area
+        /// (the left / top edge wins when the dialog is bigger than the area). Used with the owner's normal (restore) bounds when the owner is
+        /// minimized: Windows keeps a minimized window at about (-32000, -32000), and centring on that put the dialog in the screen's corner.
+        /// </summary>
+        public static void CenterOver(int ownerX, int ownerY, int ownerW, int ownerH, int w, int h, int areaX, int areaY, int areaW, int areaH, out int x, out int y)
+        {
+            x = ownerX + (ownerW - w) / 2;
+            y = ownerY + (ownerH - h) / 2;
+            x = Math.Max(areaX, Math.Min(x, areaX + areaW - w));
+            y = Math.Max(areaY, Math.Min(y, areaY + areaH - h));
+        }
+
+        /// <summary>A job that ran at least this long (ms) is "long": when it ends while the main window is minimized or in the background, the taskbar button flashes.</summary>
+        public const int LongJobMs = 5000;
+
+        /// <summary>v16: flash the main window's taskbar button? Only for a long job (<see cref="LongJobMs"/>) that ends with the window minimized or the app in the background.</summary>
+        public static bool ShouldFlash(bool minimized, bool appInForeground, long elapsedMs)
+        {
+            return elapsedMs >= LongJobMs && (minimized || !appInForeground);
+        }
+
         /// <summary>A splitter position in pixels for <paramref name="permille"/> of the shared length, kept between the two panels' minimum sizes.</summary>
         public static int SplitDistance(int permille, int length, int splitterWidth, int min1, int min2)
         {

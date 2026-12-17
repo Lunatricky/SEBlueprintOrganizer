@@ -341,9 +341,20 @@ namespace SEBlueprintOrganizer
             var p = key == "lib" ? (_detailEntry != null ? _detailPanel : _libPanel) : key == "dup" ? _dupPanel : key == "proj" ? _projPanel : key == "hist" ? _histPanel : _workPanel;
             _content.Controls.Add(p);
             _content.ResumeLayout();
+            if (_busy <= 0) ResetBusyCursors();   // v16: a tab that was switched out while a job ran still has the wait cursor on
+            else BusyCursor.On(p);                // v16: a tab shown while a job runs shows it too (BusyCursor.Off clears it with the rest)
             if (key == "hist") LoadHistory();
             if (key == "dup") RebuildDups();
             if (key == "proj") RebuildProjections();
+        }
+
+        /// <summary>
+        /// v16: BusyCursor.Off only walks the controls that are in the window, and ShowTab takes the other tabs' panels out of it. So after a job every
+        /// tab panel (shown or not) gets its kept wait cursor cleared too; the busy cursor can no longer be waiting on a switched-out tab.
+        /// </summary>
+        internal void ResetBusyCursors()
+        {
+            foreach (var p in new[] { _libPanel, _detailPanel, _dupPanel, _projPanel, _histPanel, _workPanel }) BusyCursor.Reset(p);
         }
 
         internal void SetStatus(string text) { if (_status != null) _status.Text = text; }
@@ -367,6 +378,7 @@ namespace SEBlueprintOrganizer
             _busy++;
             BusyCursor.On(this);
             SetStatus(what + "…");
+            var clock = Stopwatch.StartNew();
             Task.Run(() =>
             {
                 T r = default(T); Exception err = null;
@@ -375,7 +387,8 @@ namespace SEBlueprintOrganizer
                 {
                     BeginInvoke((Action)(() =>
                     {
-                        _busy--; if (_busy <= 0) { _busy = 0; BusyCursor.Off(this); }   // v13: Off also clears a wait cursor a grid kept
+                        _busy--; if (_busy <= 0) { _busy = 0; BusyCursor.Off(this); ResetBusyCursors(); }   // v13: Off also clears a wait cursor a grid kept; v16: also on the tabs that are switched out
+                        TaskbarFlash.JobEnded(this, clock.ElapsedMilliseconds);   // v16: a long job that ends while the window is minimized / in the background flashes its taskbar button
                         if (IsDisposed) return;
                         if (err != null) { Error(err); return; }
                         try { done(r); } catch (Exception ex) { Error(ex); }

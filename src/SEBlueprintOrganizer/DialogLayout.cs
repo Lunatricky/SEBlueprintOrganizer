@@ -217,6 +217,37 @@ namespace SEBlueprintOrganizer
             if (p != null && p.Maximized) f.WindowState = FormWindowState.Maximized;
         }
 
+        /// <summary>
+        /// v16: a dialog's owner (the Form passed to ShowDialog / Show, or the window's native owner), null for a window without one.
+        /// </summary>
+        public static Form OwnerOf(Form f)
+        {
+            if (f.Owner != null) return f.Owner;
+            if (!f.IsHandleCreated) return null;
+            var h = GetWindow(f.Handle, 4);   // GW_OWNER
+            return h == IntPtr.Zero ? null : Control.FromHandle(h) as Form;
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+
+        /// <summary>
+        /// v16 rule for every popup (QuietForm calls it): when the owner is minimized, the dialog is centred on the owner's normal (restore) position,
+        /// clamped to that screen's working area. WinForms centres on the owner's current rectangle, and a minimized window sits at about
+        /// (-32000, -32000), which put the dialog in the corner of the screen. False = nothing to do (owner normal / maximized, no owner).
+        /// </summary>
+        public static bool CenterOverMinimizedOwner(Form f) { return CenterOverMinimizedOwner(f, OwnerOf(f)); }
+
+        public static bool CenterOverMinimizedOwner(Form f, Form owner)
+        {
+            if (owner == null || owner.IsDisposed || owner.WindowState != FormWindowState.Minimized || f.WindowState != FormWindowState.Normal) return false;
+            var rb = owner.RestoreBounds;
+            var area = Screen.FromRectangle(rb).WorkingArea;
+            int x, y;
+            UiRules.CenterOver(rb.X, rb.Y, rb.Width, rb.Height, f.Width, f.Height, area.X, area.Y, area.Width, area.Height, out x, out y);
+            if (x != f.Left || y != f.Top) f.Location = new Point(x, y);
+            return true;
+        }
+
         /// <summary>After the dialog is placed: keeps it on the screen (the title bar always reachable).</summary>
         public static void KeepOnScreen(Form f)
         {

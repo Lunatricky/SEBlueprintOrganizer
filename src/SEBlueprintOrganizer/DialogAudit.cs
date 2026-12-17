@@ -275,8 +275,166 @@ namespace SEBlueprintOrganizer
         /// <summary>v15: dialogs whose tables sit side by side (or one is a small field of a form), so they need no splitter.</summary>
         static readonly Dictionary<string, string> SideBySide = new Dictionary<string, string>();
 
+        /// <summary>
+        /// v16: <c>bpo projection-head-audit</c> (no window handles, nothing shown). On the Projections tab, Select all / Select none change the text
+        /// (and so the width) of the "Clear nested projections (n)" button. Whatever the count, that button keeps the same top and height as
+        /// Select all / Select none (the head-row rule), also when the count goes up and down again.
+        /// </summary>
+        public static int ProjectionHeadAudit(AppSettings s)
+        {
+            var bad = 0;
+            Action<bool, string> chk = (ok, what) => { Console.WriteLine((ok ? "PASS  " : "FAIL  ") + what); if (!ok) bad++; };
+            using (var f = new OrganizerForm(s))
+            {
+                f.Size = new Size(1500, 900);
+                f.ShowTab("proj");
+                f.PerformLayout();
+                var bar = HeadBarOf(f, "proj");
+                var clean = Field(f, "_projClean") as Button;
+                if (bar == null || clean == null) { Console.WriteLine("FAIL  projection head: button row or Clear button not found"); return 1; }
+                var none = bar.Controls.OfType<Button>().FirstOrDefault(b => b.AccessibleName == "Select none");
+                var all = bar.Controls.OfType<Button>().FirstOrDefault(b => b.AccessibleName == "Select all shown");
+                if (none == null || all == null) { Console.WriteLine("FAIL  projection head: Select all / Select none not found"); return 1; }
+                var ticked = (HashSet<string>)Field(f, "_projTicked");
+                var update = f.GetType().GetMethod("UpdateProjButton", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                Func<string, bool> aligned = (when) =>
+                {
+                    var ok = clean.Top == none.Top && clean.Top == all.Top && clean.Height == none.Height && clean.Height == all.Height && HeadLayout.Lines(bar).Count == 1;
+                    Console.WriteLine((ok ? "ok    " : "FAIL  ") + when + ": '" + clean.Text + "' top " + clean.Top + " h " + clean.Height + " | Select all top " + all.Top + " h " + all.Height + " | Select none top " + none.Top + " h " + none.Height + " | lines " + HeadLayout.Lines(bar).Count);
+                    return ok;
+                };
+                // v16: a layout is stable: a second layout pass of the row moves nothing (the Layout event comes before the layout engine runs, so an
+                // alignment pass that reads the positions of the layout before leaves a stale extra top margin behind until something lays out again)
+                Func<string> snap = () => string.Join(" | ", bar.Controls.Cast<Control>().Where(c => c.Visible || c is Button).Select(c => Label(c) + " top " + c.Top + " mt " + c.Margin.Top + " h " + c.Height));
+                bar.PerformLayout();   // the row is laid out for real (a form that is not shown only lays it out when asked)
+                var s1 = snap(); bar.PerformLayout(); var s2 = snap(); bar.PerformLayout(); var s3 = snap();
+                chk(s1 == s2 && s2 == s3, "the row layout is stable: a second and third layout move nothing" + (s1 == s3 ? "" : "\n        first : " + s1 + "\n        second: " + s2 + "\n        third : " + s3));
+                chk(aligned("0 selected"), "Clear button aligned with Select all / Select none at 0 selected");
+                foreach (var n in new[] { 110, 3, 1234, 0, 110 })
+                {
+                    ticked.Clear();
+                    for (var i = 0; i < n; i++) ticked.Add("bp" + i);
+                    update.Invoke(f, null);      // what Select all / Select none do after they change the selection
+                    bar.PerformLayout(); f.PerformLayout();
+                    chk(aligned(n + " selected"), "Clear button aligned after the count changed to " + n);
+                }
+                // sweep: the same after a count change at many window widths (a row at the edge of wrapping), one line or wrapped
+                var sweepBad = 0; var tried = 0;
+                for (var wdt = 700; wdt <= 1800; wdt += 20)
+                {
+                    f.Size = new Size(wdt, 900);
+                    foreach (var n in new[] { 0, 110, 5, 110, 0 })
+                    {
+                        ticked.Clear();
+                        for (var i = 0; i < n; i++) ticked.Add("bp" + i);
+                        update.Invoke(f, null);
+                        bar.PerformLayout(); f.PerformLayout();
+                        tried++;
+                        var lines = HeadLayout.Lines(bar);
+                        var okRow = true;
+                        foreach (var line in lines)
+                        {
+                            var bs = line.OfType<Button>().ToList();
+                            if (bs.Count > 0 && bs.Any(b => b.Top != bs[0].Top || b.Height != bs[0].Height)) okRow = false;
+                        }
+                        if (!okRow) { sweepBad++; if (sweepBad <= 6) Console.WriteLine("FAIL  width " + wdt + ", " + n + " selected: " + string.Join(" | ", bar.Controls.Cast<Control>().Where(c => c.Visible || true).Select(c => Label(c) + " top " + c.Top + " mt " + c.Margin.Top + " h " + c.Height))); }
+                    }
+                }
+                chk(sweepBad == 0, "buttons of every line share one top at " + tried + " width / count combinations (" + sweepBad + " differ)");
+                // v16: a row that wrapped for a moment (the window got narrow, or the Clear button grew by a few characters at the edge of a line)
+                // and is one line again must not keep the extra top margin of a wrapped line: the Layout event comes before the layout engine
+                // runs, so a single alignment pass reads the positions of the layout before.
+                f.Size = new Size(1500, 900);
+                ticked.Clear(); update.Invoke(f, null); bar.MaximumSize = Size.Empty; bar.PerformLayout(); f.PerformLayout();
+                var fullW = bar.Width;
+                var wrapBad = 0; var sawWrap = false;
+                foreach (var cut in new[] { 4, 20, 60, 150, 300 })
+                {
+                    ticked.Clear(); update.Invoke(f, null);
+                    bar.MaximumSize = new Size(fullW - cut, 0);     // too narrow for one line: the last control(s) wrap
+                    bar.PerformLayout(); f.PerformLayout();
+                    if (HeadLayout.Lines(bar).Count > 1) sawWrap = true;
+                    bar.MaximumSize = Size.Empty;                   // wide again
+                    for (var i = 0; i < 110; i++) ticked.Add("bp" + i);
+                    update.Invoke(f, null);                         // the count changes: the Clear button gets wider
+                    bar.PerformLayout(); f.PerformLayout();
+                    if (!aligned("after a wrap (cut " + cut + " px), 110 selected")) wrapBad++;
+                }
+                chk(sawWrap, "the narrow row did wrap (the test reaches the wrapped state)");
+                chk(wrapBad == 0, "Clear button aligned again once the row is back to one line (" + wrapBad + " of 5 stayed lower)");
+                chk(!f.IsHandleCreated, "no window handle created");
+            }
+            Console.WriteLine(bad == 0 ? "projection head audit: 0 problems" : "projection head audit: " + bad + " problems");
+            return bad == 0 ? 0 : 1;
+        }
+
+        /// <summary>
+        /// v16: <c>bpo popup-audit</c> (no window handles, nothing shown). The popup rule: when the owner is minimized, a dialog is centred on the
+        /// owner's restore position (clamped to the screen's working area), not in the screen corner. Checked for the real dialogs of the app, a
+        /// restore position that reaches off the screen, an owner that is not minimized, and the taskbar-flash decision.
+        /// </summary>
+        public static int PopupAudit()
+        {
+            var bad = 0;
+            Action<bool, string> chk = (ok, what) => { Console.WriteLine((ok ? "PASS  " : "FAIL  ") + what); if (!ok) bad++; };
+            var work = Screen.PrimaryScreen.WorkingArea;
+            var wantOwner = new Rectangle(work.X + work.Width / 4, work.Y + 73, Math.Min(1360, work.Width / 2), Math.Min(840, work.Height * 3 / 4));
+            using (var owner = new Form { StartPosition = FormStartPosition.Manual, Bounds = wantOwner })
+            {
+                owner.WindowState = FormWindowState.Minimized;
+                chk(owner.RestoreBounds == wantOwner, "a minimized owner reports its normal position (" + owner.RestoreBounds + ")");
+                var dialogs = new List<KeyValuePair<string, Func<Form>>>
+                {
+                    new KeyValuePair<string, Func<Form>>("batch summary (Clear nested projections)", () => new BatchSummaryDialog("Clear nested projections", "Clear nested projections: 92 cleared", new List<string>())),
+                    new KeyValuePair<string, Func<Form>>("Add to family dialog", () => OrganizerForm.MergeDialog("Add to family", "x", new List<string> { "Warthog" }, "Warthog", "Add to family")),
+                };
+                foreach (var kv in dialogs)
+                {
+                    Form d = null;
+                    try { d = kv.Value(); }
+                    catch (Exception ex) { Console.WriteLine("note  " + kv.Key + " not built here (" + ex.GetType().Name + "); skipped"); continue; }
+                    using (d)
+                    {
+                        d.Owner = owner;
+                        var did = DialogLayout.CenterOverMinimizedOwner(d);
+                        int ex, ey; UiRules.CenterOver(wantOwner.X, wantOwner.Y, wantOwner.Width, wantOwner.Height, d.Width, d.Height, work.X, work.Y, work.Width, work.Height, out ex, out ey);
+                        chk(did && d.Location == new Point(ex, ey) && wantOwner.Contains(new Rectangle(d.Location, d.Size)) && d.Location != Point.Empty,
+                            kv.Key + ": owner minimized -> centred on the owner's restore position (" + d.Location + ", owner " + wantOwner + ")");
+                        d.Owner = null;
+                    }
+                }
+                // a restore position that reaches off the screen: the dialog is pulled inside the working area
+                owner.Bounds = new Rectangle(work.Right - 300, work.Bottom - 200, 1360, 840);
+                using (var d = new BatchSummaryDialog("Clear nested projections", "Clear nested projections: 92 cleared", new List<string>()))
+                {
+                    d.Owner = owner;
+                    var did = DialogLayout.CenterOverMinimizedOwner(d);
+                    chk(did && work.Contains(new Rectangle(d.Location, d.Size)), "owner partly off the screen: the dialog stays inside the working area (" + d.Location + ")");
+                    d.Owner = null;
+                }
+                owner.Bounds = wantOwner;
+                owner.WindowState = FormWindowState.Normal;
+                using (var d = new BatchSummaryDialog("Clear nested projections", "x", new List<string>()))
+                {
+                    d.Owner = owner;
+                    var at = d.Location;
+                    chk(!DialogLayout.CenterOverMinimizedOwner(d) && d.Location == at, "owner not minimized: nothing is moved (WinForms centres on the owner)");
+                    d.Owner = null;
+                }
+                using (var d = new BatchSummaryDialog("Clear nested projections", "x", new List<string>()))
+                    chk(!DialogLayout.CenterOverMinimizedOwner(d), "no owner: nothing is moved");
+            }
+            // the placement is in the shared base, so every popup gets it; the flash decision is a pure rule
+            chk(UiRules.ShouldFlash(true, true, UiRules.LongJobMs) && UiRules.ShouldFlash(false, false, UiRules.LongJobMs + 1)
+                && !UiRules.ShouldFlash(true, true, UiRules.LongJobMs - 1) && !UiRules.ShouldFlash(false, true, 600000),
+                "taskbar flash: only a long job that ends minimized or in the background");
+            using (var f = new Form()) chk(!TaskbarFlash.Needed(f, 600000), "taskbar flash: a window without a handle is never flashed");
+            Console.WriteLine(bad == 0 ? "popup audit: 0 problems" : "popup audit: " + bad + " problems");
+            return bad == 0 ? 0 : 1;
+        }
+
         /// <summary>v13: BusyCursor.Off clears the wait cursor everywhere, also on a grid that kept it as its own Cursor (no window handles).</summary>
-        public static int CursorAudit()
+        public static int CursorAudit(AppSettings s)
         {
             var bad = 0;
             using (var f = new Form())
@@ -295,6 +453,27 @@ namespace SEBlueprintOrganizer
                 if (f.UseWaitCursor || after.Count > 0) { bad++; Console.WriteLine("FAIL  Off left the wait cursor on: " + string.Join(", ", after)); }
                 if (Descendants(f).Any(c => c.IsHandleCreated) || f.IsHandleCreated) { bad++; Console.WriteLine("FAIL  a window handle was created"); }
                 Console.WriteLine("stuck before Off: " + before + ", after Off: " + after.Count);
+            }
+            // v16: a tab panel that is switched out of the main window is not walked by BusyCursor.Off; ResetBusyCursors clears it too
+            using (var f = new OrganizerForm(s))
+            {
+                f.ShowTab("proj");
+                var grid = (DataGridView)Field(f, "_projGrid");
+                var projPanel = (Control)Field(f, "_projPanel");
+                var busyField = typeof(OrganizerForm).GetField("_busy", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                busyField.SetValue(f, 1);              // a job is running (Bg counts it)
+                BusyCursor.On(f);
+                grid.Cursor = Cursors.WaitCursor;      // what the table keeps when the mouse moves over it during the job
+                f.ShowTab("lib");                      // the Projections panel leaves the window while the job runs
+                busyField.SetValue(f, 0);              // the job ends
+                BusyCursor.Off(f);                     // what the old completion did: only the controls that are in the window
+                var stuck = BusyCursor.Stuck(projPanel).Count + (projPanel.UseWaitCursor ? 1 : 0) + (grid.UseWaitCursor ? 1 : 0);   // the flag stays on the switched-out panel and its table
+                if (stuck == 0) { bad++; Console.WriteLine("FAIL  the switched-out tab case is not reproduced (nothing stuck after Off)"); }
+                f.ResetBusyCursors();
+                var left = BusyCursor.Stuck(projPanel).Count + (projPanel.UseWaitCursor ? 1 : 0) + (grid.UseWaitCursor ? 1 : 0);
+                if (left > 0 || grid.Cursor == Cursors.WaitCursor) { bad++; Console.WriteLine("FAIL  the switched-out Projections tab still shows the wait cursor after ResetBusyCursors"); }
+                if (f.IsHandleCreated) { bad++; Console.WriteLine("FAIL  a window handle was created"); }
+                Console.WriteLine("switched-out tab: stuck after Off " + stuck + ", after ResetBusyCursors " + left);
             }
             Console.WriteLine(bad == 0 ? "cursor audit: 0 problems" : "cursor audit: " + bad + " problems");
             return bad == 0 ? 0 : 1;

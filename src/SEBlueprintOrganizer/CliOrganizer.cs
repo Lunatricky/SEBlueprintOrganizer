@@ -86,8 +86,10 @@ SE Blueprint Organizer (library under BlueprintsDir, any folder depth; snapshots
                 case "thumb": return ThumbCmd(p, a);
                 case "dialog-audit": return DialogAudit.Run(p.S);
                 case "update-dialog-audit": return DialogAudit.UpdateDialogAudit(p.S);   // v13: picker, PB tabs, wheel, invalid edits block (no window handles)
-                case "cursor-audit": return DialogAudit.CursorAudit();   // v13: the wait cursor always clears, also on grids that kept it
+                case "cursor-audit": return DialogAudit.CursorAudit(p.S);   // v13: the wait cursor always clears, also on grids that kept it
                 case "layout-audit": return DialogAudit.LayoutAudit(p.S);   // v15: dialogs resizable (fixed ones listed), every grid / list has the capped wheel
+                case "projection-head-audit": return DialogAudit.ProjectionHeadAudit(p.S);   // v16: Clear nested projections stays aligned when its count changes (no window handles)
+                case "popup-audit": return DialogAudit.PopupAudit();   // v16: owner minimized -> a dialog opens centred on the owner's restore position; taskbar flash rule (no window handles)
                 case "combo-audit": return DialogAudit.ComboAudit();   // v13: handle-free; editable combos framed, nothing covers a frame
                 case "b5": return B5Cmd(p, a);
                 case "workshop": return WorkshopCmd(p, a);

@@ -725,6 +725,21 @@ if (Test-Path $srcDir) {
   Check "v12 dialogs: no Yes/No, OK/Cancel or Yes/No/Cancel message boxes left (all use ChoiceDialog)" ($choiceMb.Count -eq 0) (($choiceMb | ForEach-Object { $_.Path + ':' + $_.LineNumber }) -join ', ')
 }
 
+  # v16: popups, flash, aligned Clear button, busy cursor on switched-out tabs (all without window handles, so also in -NoDialogs)
+  $srcV16 = Join-Path $PSScriptRoot '..\src\SEBlueprintOrganizer'
+  $r = Run @('popup-audit')
+  Check "v16 popups: popup-audit (no window): owner minimized -> a dialog opens centred on the owner's restore position, clamped to the screen; owner normal / none -> untouched; taskbar flash rule" ($r.Code -eq 0 -and $r.Out -match 'popup audit: 0 problems' -and $r.Out -match 'batch summary.*centred on the owner') $r.Out
+  $r = Run @('projection-head-audit')
+  Check "v16 Projections head: projection-head-audit (no window): Clear nested projections keeps the top and height of Select all / Select none after the count changes, at many widths, and after a wrap" ($r.Code -eq 0 -and $r.Out -match 'projection head audit: 0 problems' -and $r.Out -match 'no window handle created') $r.Out
+  $r = Run @('cursor-audit')
+  Check "v16 busy cursor: a tab panel switched out while a job ran is cleared too (stuck after the old Off: 2, after ResetBusyCursors: 0)" ($r.Code -eq 0 -and $r.Out -match 'switched-out tab: stuck after Off 2, after ResetBusyCursors 0') $r.Out
+  $qf = Get-Content (Join-Path $srcV16 'QuietForm.cs') -Raw
+  Check "v16 popups: QuietForm.OnLoad centres every dialog over a minimized owner (the shared base)" ($qf -match 'DialogLayout\.CenterOverMinimizedOwner\(this\)') ''
+  $of = Get-Content (Join-Path $srcV16 'Organizer\OrganizerForm.cs') -Raw
+  Check "v16 jobs: Bg clears the wait cursor on every tab panel and flashes the taskbar button when a long job ends" ($of -match 'BusyCursor\.Off\(this\); ResetBusyCursors\(\)' -and $of -match 'TaskbarFlash\.JobEnded\(this') ''
+  $noOwner = @(Get-ChildItem $srcV16 -Recurse -Filter *.cs | Select-String -Pattern '\.ShowDialog\(\s*\)')
+  Check "v16 popups: every ShowDialog passes its owner" ($noOwner.Count -eq 0) (($noOwner | ForEach-Object { $_.Filename + ':' + $_.LineNumber }) -join ', ')
+
 # ---- v12e: manual families (merge / unmerge) and Possible family suggestions ----
 $fmNotes = "$local\Ships\Bushy v2test\bpo-notes.json"
 $r = Run @('family', 'merge', 'Ships/Bushy v2test', '--into', 'Zed Hand Family', '--dry-run')
