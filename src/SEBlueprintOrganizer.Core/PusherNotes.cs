@@ -184,7 +184,7 @@ namespace SEBlueprintOrganizer.Core
             return changed;
         }
 
-        /// <summary>v13 "Remove from family": clears the user-made family (snapshot first). The blueprint is a possible copy again.</summary>
+        /// <summary>v13 "Remove from family": clears the user-made family (snapshot first). The blueprint is a possible copy again; v17 D: never suggested for a family again.</summary>
         public List<string> RemoveFromFamily(BlueprintIndex index, IEnumerable<string> dirs)
         {
             var changed = new List<string>();
@@ -197,10 +197,56 @@ namespace SEBlueprintOrganizer.Core
                 if (sc == null || sc.UserFamily == null) continue;
                 var was = sc.UserFamily;
                 sc.UserFamily = null;
+                sc.NoFamilySuggestion = true;   // v17 D: taken out of a family = never suggested for one again (same write, same snapshot)
                 SaveSidecar(dir, sc, "Before removing from family " + was, true);
                 changed.Add(Path.GetFileName(dir) + ": no longer in family " + was);
             }
             return changed;
+        }
+
+        // ---------- v17 D: declined family suggestions, remembered in the notes file ----------
+
+        /// <summary>
+        /// v17 D: never suggest this blueprint for a family again (a Suggested families member left unselected): "noFamilySuggestion" in its notes file, so the
+        /// decline travels with the blueprint (another PC, a rename or a move). Snapshot first, like every notes change. Returns the blueprints that changed.
+        /// </summary>
+        public List<string> DeclineFamilySuggestions(BlueprintIndex index, IEnumerable<string> dirs)
+        {
+            var changed = new List<string>();
+            foreach (var d0 in (dirs ?? new string[0]).Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.OrdinalIgnoreCase).ToList())
+            {
+                var dir = ResolveBlueprintDir(d0);
+                var sc = LoadOrNew(dir, Path.GetFileName(dir));
+                if (sc.NoFamilySuggestion) continue;
+                sc.NoFamilySuggestion = true;
+                SaveSidecar(dir, sc, "Before remembering a declined family suggestion", true);
+                changed.Add(Path.GetFileName(dir));
+            }
+            return changed;
+        }
+
+        /// <summary>
+        /// v17 D: moves the declines the first v17 builds kept in settings.json (FamilySuggestDeclined, folder paths) into the blueprints' notes files and clears
+        /// the list. Folders that are no longer in the library are dropped (<paramref name="dropped"/>). Returns how many notes files were written. The caller
+        /// saves settings.json.
+        /// </summary>
+        public int MigrateFamilyDeclines(BlueprintIndex index, AppSettings s, out int dropped)
+        {
+            dropped = 0;
+            if (s == null) return 0;
+            if (s.FamilySuggestDeclined == null || s.FamilySuggestDeclined.Count == 0) { s.FamilySuggestDeclined = null; return 0; }
+            var byKey = new Dictionary<string, BpEntry>(StringComparer.OrdinalIgnoreCase);
+            foreach (var e in index.Entries) { var k = FamilyProposals.DeclineKey(e); if (k.Length > 0 && !byKey.ContainsKey(k)) byKey[k] = e; }
+            var dirs = new List<string>();
+            foreach (var k0 in s.FamilySuggestDeclined)
+            {
+                var k = (k0 ?? "").Replace('\\', '/').Trim('/').ToLowerInvariant();
+                BpEntry e;
+                if (k.Length > 0 && byKey.TryGetValue(k, out e)) dirs.Add(e.Path); else dropped++;
+            }
+            var n = DeclineFamilySuggestions(index, dirs).Count;
+            s.FamilySuggestDeclined = null;
+            return n;
         }
 
         /// <summary>

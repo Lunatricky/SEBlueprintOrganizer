@@ -172,20 +172,35 @@ namespace SEBlueprintOrganizer
         void CreateSuggestedFamilies(List<ProposedFamily> shown)
         {
             var plan = FamilyProposals.Plan(shown);
-            var declined = S.DeclineFamilySuggestions(FamilyProposals.Declines(shown));
-            if (declined > 0) SaveSettingsQuiet();
-            if (plan.Count == 0) { SetStatus("No family created" + (declined > 0 ? "; " + Plural.N(declined, "blueprint") + " not suggested again" : "")); return; }
+            // v17 D: what was left unselected is remembered in each blueprint's notes file (it travels with the blueprint), snapshotted first
+            var decl = FamilyProposals.DeclinedEntries(shown).Where(e => !e.NoFamilySuggestion).Select(e => e.Path).ToList();
+            if (plan.Count == 0 && decl.Count == 0) { SetStatus("No family created"); return; }
             var n = plan.Sum(kv => kv.Value.Count);
-            Bg("Creating " + Plural.N(plan.Count, "family", "families") + " (" + Plural.N(n, "blueprint") + ")", () =>
+            Bg(plan.Count == 0 ? "Remembering " + Plural.N(decl.Count, "blueprint") + " not to suggest again" : "Creating " + Plural.N(plan.Count, "family", "families") + " (" + Plural.N(n, "blueprint") + ")", () =>
             {
                 var changed = new List<string>();
                 foreach (var kv in plan) changed.AddRange(P.AddToFamily(Idx, kv.Value, kv.Key));
-                return changed;
-            }, changed =>
+                var declined = decl.Count == 0 ? 0 : P.DeclineFamilySuggestions(Idx, decl).Count;
+                return new KeyValuePair<List<string>, int>(changed, declined);
+            }, r =>
             {
                 Idx.UpdateSidecars(); Reload();
-                SetStatus(Plural.N(changed.Count, "blueprint") + " put in " + Plural.N(plan.Count, "family", "families") + " (" + string.Join(", ", plan.Select(kv => kv.Key)) + ")" +
-                          (declined > 0 ? "; " + Plural.N(declined, "blueprint") + " not suggested again" : ""));
+                var tail = r.Value > 0 ? "; " + Plural.N(r.Value, "blueprint") + " not suggested again (remembered in its notes file)" : "";
+                SetStatus(plan.Count == 0 ? "No family created" + tail : Plural.N(r.Key.Count, "blueprint") + " put in " + Plural.N(plan.Count, "family", "families") + " (" + string.Join(", ", plan.Select(kv => kv.Key)) + ")" + tail);
+            });
+        }
+
+        /// <summary>
+        /// v17 D: the first v17 builds kept the declined blueprints in settings.json; after a scan they move into the blueprints' notes files (each snapshotted
+        /// first) and settings.json drops the list. <paramref name="then"/> runs afterwards (the automatic Suggested families).
+        /// </summary>
+        void MigrateFamilyDeclines(Action then)
+        {
+            Bg("Moving declined family suggestions into the notes files", () => { int dropped; var n = P.MigrateFamilyDeclines(Idx, S, out dropped); return new[] { n, dropped }; }, r =>
+            {
+                SaveSettingsQuiet(); Idx.UpdateSidecars(); Reload();
+                SetStatus(Plural.N(r[0], "declined family suggestion") + " moved from settings.json into the blueprints' notes files" + (r[1] > 0 ? " (" + Plural.N(r[1], "folder") + " no longer in the library dropped)" : ""));
+                if (then != null) then();
             });
         }
 
@@ -234,8 +249,7 @@ namespace SEBlueprintOrganizer
             Bg("Removing " + Plural.N(list.Count, "blueprint") + " from its family", () => P.RemoveFromFamily(Idx, list.Select(e => e.Path)),
                 changed =>
                 {
-                    if (S.DeclineFamilySuggestions(list.Select(FamilyProposals.DeclineKey)) > 0) SaveSettingsQuiet();   // v17: never suggested for a family again
-                    Idx.UpdateSidecars(); Reload(); SetStatus(Plural.N(changed.Count, "blueprint") + " taken out of its family (not suggested for a family again)");
+                    Idx.UpdateSidecars(); Reload(); SetStatus(Plural.N(changed.Count, "blueprint") + " taken out of its family (not suggested for a family again: noted in its notes file)");
                 });
         }
 

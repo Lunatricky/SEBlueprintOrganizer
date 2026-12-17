@@ -103,6 +103,8 @@ namespace SEBlueprintOrganizer.Core
         [DataMember(Name = "userFamily", Order = 13, EmitDefaultValue = false)] public string UserFamily;
         /// <summary>v13: "Keep separate" on a Possible copies row: folders (relative to local, '/') this blueprint is not a copy of. Only this blueprint's row is dismissed.</summary>
         [DataMember(Name = "keptSeparateFrom", Order = 14, EmitDefaultValue = false)] public List<string> KeptSeparateFrom;
+        /// <summary>v17 D: never suggest this blueprint for a family again (left unselected in Suggested families, or taken out of a family). Travels with the blueprint.</summary>
+        [DataMember(Name = "noFamilySuggestion", Order = 15, EmitDefaultValue = false)] public bool NoFamilySuggestion;
 
         public Sidecar() { Fix(); }
 

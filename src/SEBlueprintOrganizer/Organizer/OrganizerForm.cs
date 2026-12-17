@@ -206,8 +206,13 @@ namespace SEBlueprintOrganizer
             else if (st.Errors > 0) ShowBanner(Plural.N(st.Errors, "blueprint") + " could not be read; they are listed with ERROR in the Status column.  " + st, Theme.Warn, -1, false);
             else _banner.Visible = false;
             // v17: Suggested families opens on its own once, after the first scan (never in test runs: they must not wait on a dialog)
-            if (!S.FamilySuggestShown && st.Total > 0 && !Program.NoActivate && Environment.GetEnvironmentVariable("BPO_NO_PROMPT") != "1")
-                BeginInvoke(new Action(() => ShowSuggestedFamilies(true)));
+            Action auto = () =>
+            {
+                if (!S.FamilySuggestShown && st.Total > 0 && !Program.NoActivate && Environment.GetEnvironmentVariable("BPO_NO_PROMPT") != "1")
+                    BeginInvoke(new Action(() => ShowSuggestedFamilies(true)));
+            };
+            // v17 D: declines the first v17 builds kept in settings.json move into the notes files first (once)
+            if (st.Total > 0 && S.FamilySuggestDeclined != null && S.FamilySuggestDeclined.Count > 0) MigrateFamilyDeclines(auto); else auto();
         }
 
         void LoadFailed(Exception ex)

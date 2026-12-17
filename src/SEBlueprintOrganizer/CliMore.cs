@@ -33,6 +33,7 @@ v13 user-made FAMILIES (related but different builds; members are never offered 
   bpo family candidates <blueprint>     the families it could join, best first (best-matching member; then more builds, then newest), and its one-click family
   bpo family propose [--name TEXT]      Suggested families (read only): blueprints in no family that share a name, as families to create
   bpo family rules                      the Family rules lists in use (words to ignore, words that split, names kept together)
+  bpo family migrate-declines [--dry-run]  move declined suggestions kept in settings.json (first v17 builds) into the notes files
   bpo family migrate [--as-family B[,B]] [--as-copies B[,B]] [--bin] [--apply]
                                    without --apply: a read-only dry run (copies groups, Select all counts, the manual merges with a
                                    recommendation, Created date changes, the recycle bin). --apply writes only the named choices
@@ -326,11 +327,23 @@ Recipes (recipe.json next to a project's blueprint-organizer.json):
                         if (a.Has("--dry-run")) { Console.WriteLine("PREVIEW: nothing written."); return 0; }
                         WireHistory(p.History, idx);
                         var changed = sub == "add" ? p.AddToFamily(idx, dirs, to) : p.RemoveFromFamily(idx, dirs);
-                        if (sub == "remove" && changed.Count > 0 && p.S.DeclineFamilySuggestions(dirs.Select(d => FamilyProposals.DeclineKey(idx.Find(d)))) > 0)
-                        { try { p.S.Save(); } catch (Exception ex) { Log.Warn("Could not save settings.json: " + ex.Message); } }   // v17: never suggested for a family again
                         idx.UpdateSidecars();
                         foreach (var c in changed) Console.WriteLine("  " + c);
                         Console.WriteLine(changed.Count == 0 ? "Nothing to change." : Plural.N(changed.Count, "blueprint") + " changed (each snapshotted first).");
+                        return 0;
+                    }
+                case "migrate-declines":
+                    {
+                        // v17 D: the declines the first v17 builds kept in settings.json -> the blueprints' notes files (the window does this by itself after a scan)
+                        var had = p.S.FamilySuggestDeclined == null ? 0 : p.S.FamilySuggestDeclined.Count;
+                        if (had == 0) { Console.WriteLine("Nothing to move: settings.json lists no declined family suggestions."); return 0; }
+                        if (a.Has("--dry-run")) { Console.WriteLine("PREVIEW: " + Plural.N(had, "declined blueprint") + " in settings.json would move into the notes files; nothing written."); return 0; }
+                        WireHistory(p.History, idx);
+                        int dropped;
+                        var n = p.MigrateFamilyDeclines(idx, p.S, out dropped);
+                        try { p.S.Save(); } catch (Exception ex) { Log.Warn("Could not save settings.json: " + ex.Message); }
+                        idx.UpdateSidecars();
+                        Console.WriteLine(Plural.N(n, "notes file") + " written (each snapshotted first)" + (dropped > 0 ? ", " + Plural.N(dropped, "folder") + " no longer in the library dropped" : "") + "; settings.json lists no declined suggestions any more.");
                         return 0;
                     }
                 case "propose":
@@ -349,7 +362,7 @@ Recipes (recipe.json next to a project's blueprint-organizer.json):
                                 Console.WriteLine("      " + (x.Selected && m.Selected ? "[x] " : "[ ] ") + m.E.RelPath + "   " + (string.IsNullOrEmpty(m.E.GridSize) ? "?" : m.E.GridSize) + " " + (GridKind.IsStation(m.E) == true ? "station" : "ship") + ", " + m.E.Blocks.ToString("N0") + " blocks");
                         }
                         var inFam = idx.Entries.Count(e => e != null && !string.IsNullOrWhiteSpace(e.UserFamily));
-                        var dec = p.S.FamilySuggestDeclined == null ? 0 : p.S.FamilySuggestDeclined.Count;
+                        var dec = idx.Entries.Count(e => e != null && e.NoFamilySuggestion) + (p.S.FamilySuggestDeclined == null ? 0 : p.S.FamilySuggestDeclined.Count);   // v17 D: notes files (+ old settings.json ones not moved yet)
                         Console.WriteLine(props.Count + " suggested families (" + props.Count(x => x.Existing == null) + " new, " + props.Count(x => x.Existing != null) + " for an existing family; " +
                             Plural.N(props.Sum(x => x.Members.Count), "blueprint") + "); " + Plural.N(inFam, "blueprint") + " already in a family, " + dec + " declined. Read only: nothing was created.");
                         return 0;

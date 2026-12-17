@@ -52,7 +52,7 @@ namespace SEBlueprintOrganizer.Core
         /// <summary>v17: Suggested families has opened on its own once, after the first scan (the Duplicates tab button and Tools reopen it any time).</summary>
         [DataMember(Order = 24, EmitDefaultValue = false)] public bool FamilySuggestShown;
         /// <summary>v17: blueprints (folder below Blueprints\local, lower case) that are never suggested for a family again: left unselected in Suggested families, or taken out of a family.</summary>
-        [DataMember(Order = 25, EmitDefaultValue = false)] public List<string> FamilySuggestDeclined;
+        [DataMember(Order = 25, EmitDefaultValue = false)] public List<string> FamilySuggestDeclined;   // v17 D: read only to move into the notes files (noFamilySuggestion), then cleared
         /// <summary>v17 C: Family rules, words dropped from names when names are compared (null = the defaults, FamilyRules.DefaultIgnore).</summary>
         [DataMember(Order = 26, EmitDefaultValue = false)] public List<string> FamilyIgnoreWords;
         /// <summary>v17 C: Family rules, words that always make a separate family (null = the defaults).</summary>

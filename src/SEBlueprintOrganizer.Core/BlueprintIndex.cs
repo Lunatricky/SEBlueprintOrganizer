@@ -107,6 +107,8 @@ namespace SEBlueprintOrganizer.Core
         public List<string> DismissedWith;
         /// <summary>v13: the user-made family (notes file "userFamily"); null = in no family. See <see cref="UserFamilies"/>.</summary>
         public string UserFamily;
+        /// <summary>v17 D: notes file "noFamilySuggestion": never suggested for a family again.</summary>
+        public bool NoFamilySuggestion;
         /// <summary>v13: folders this blueprint was "kept separate" from on the Possible copies list.</summary>
         public List<string> KeptSeparateFrom;
         public bool Canonical;
@@ -390,7 +392,7 @@ namespace SEBlueprintOrganizer.Core
             foreach (var e in list)
             {
                 e.HasSidecar = false; e.SidecarError = null; e.Family = null; e.FamilyFromSidecar = false; e.Canonical = false;
-                e.FamilyOverride = null; e.AutoFamily = null; e.DismissedWith = null; e.UserFamily = null; e.KeptSeparateFrom = null;
+                e.FamilyOverride = null; e.AutoFamily = null; e.DismissedWith = null; e.UserFamily = null; e.KeptSeparateFrom = null; e.NoFamilySuggestion = false;
                 e.Version = e.Source = e.Notes = null; e.Tags = new List<string>(); e.SidecarScripts = new List<string>(); e.Sidecar = null;
                 var p = Sidecar.PathIn(e.Path);
                 try
@@ -406,6 +408,7 @@ namespace SEBlueprintOrganizer.Core
                         if (!string.IsNullOrWhiteSpace(sc.FamilyOverride)) e.FamilyOverride = sc.FamilyOverride.Trim();
                         if (sc.DismissedWith != null) e.DismissedWith = new List<string>(sc.DismissedWith);
                         if (!string.IsNullOrWhiteSpace(sc.UserFamily)) e.UserFamily = sc.UserFamily.Trim();
+                        e.NoFamilySuggestion = sc.NoFamilySuggestion;
                         if (sc.KeptSeparateFrom != null) e.KeptSeparateFrom = new List<string>(sc.KeptSeparateFrom);
                         e.Canonical = sc.Canonical; e.Version = sc.Version; e.Source = sc.Source; e.Notes = sc.Notes;
                         e.Tags = new List<string>(sc.Tags); e.SidecarScripts = new List<string>(sc.Scripts);

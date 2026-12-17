@@ -145,6 +145,30 @@ namespace SEBlueprintOrganizer.Core.Tests
             Eq("v17 B2: Static Grid is a default name", true, FamilyNames.IsGameDefault(FamilyNames.Stem("Static Grid 12")));
         }
 
+/// <summary>v17 commit D: a declined suggestion is remembered in the blueprint's notes file (noFamilySuggestion), so it travels with the blueprint.</summary>
+        static void FamilyDeclineNotesTests()
+        {
+            var sc = Sidecar.New("Carrier", null, null, null);
+            Eq("v17 D notes: not declined by default (the field is not written)", false, sc.ToJson().Contains("noFamilySuggestion"));
+            sc.NoFamilySuggestion = true;
+            Eq("v17 D notes: written and read back", true, Sidecar.Parse(sc.ToJson()).NoFamilySuggestion);
+            Eq("v17 D notes: an older notes file reads as not declined", false, Sidecar.Parse("{\"name\":\"x\"}").NoFamilySuggestion);
+            var a = Bp17("Ships/Sloop", 300); var b = Bp17("Ships/Sloop 2", 200); var c = Bp17("Ships/Sloop 3", 100);
+            var fam = Bp17("Ships/Yawl", 50, "Sloop");
+            Eq("v17 D: three free sloops are suggested", 3, FamilyProposals.Build(new[] { a, b, c }, null).Single().Members.Count);
+            b.NoFamilySuggestion = true;
+            Eq("v17 D: a blueprint declined in its notes file is never suggested", "Sloop|Sloop 3", string.Join("|", FamilyProposals.Build(new[] { a, b, c }, null).Single().Members.Select(m => m.E.Name)));
+            var ufs = UserFamilies.Build(new[] { a, b, c, fam });
+            Eq("v17 D: and gets no one-click", null, FamilyProposals.OneClick(b, ufs));
+            Eq("v17 D: the others still do", "Sloop", FamilyProposals.OneClick(a, ufs).Name);
+            Eq("v17 D: a declined key from settings.json (the first v17 builds) still counts until it is moved", 0, FamilyProposals.Build(new[] { a, b, c }, new[] { "ships/sloop 3" }).Count);
+            var props = FamilyProposals.Build(new[] { a, b, c }, null);
+            props[0].Members[1].Selected = false;
+            Eq("v17 D: the members left unselected, to write to their notes files", "Sloop 3", string.Join("|", FamilyProposals.DeclinedEntries(props).Select(e => e.Name)));
+            props[0].Selected = false;
+            Eq("v17 D: every member of an unselected suggestion", "Sloop|Sloop 3", string.Join("|", FamilyProposals.DeclinedEntries(props).Select(e => e.Name)));
+        }
+
         /// <summary>v17 commit C: the Family rules lists (ignore, split, kept together), parsing, defaults and the preview.</summary>
         static void FamilyRulesTests()
         {

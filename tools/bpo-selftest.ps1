@@ -761,6 +761,13 @@ $sjo = $sjBefore | ConvertFrom-Json; $sjo | Add-Member -NotePropertyName FamilyS
 $r = Run @('family', 'propose', '--name', 'corvette')
 $r2 = Run @('family', 'candidates', 'Fam17/corvette_2')
 Check "v17 declined (left unselected or taken out of a family): never suggested again, no one-click either" ($r.Code -eq 0 -and $r.Out -notmatch 'corvette_2' -and $r.Out -match '1 declined' -and $r2.Out -match 'No one-click') ($r.Out + $r2.Out)
+$r = Run @('family', 'migrate-declines')
+$sjAfter = Get-Content $sj -Raw
+$r2 = Run @('family', 'propose', '--name', 'corvette')
+Check "v17 D migrate-declines: the settings.json declines move into the notes files and leave settings.json; still never suggested" ($r.Code -eq 0 -and $r.Out -match '1 notes file written' -and (Get-Content "$f17\corvette_2\bpo-notes.json" -Raw) -match '"noFamilySuggestion":\s*true' -and $sjAfter -notmatch 'FamilySuggestDeclined' -and $r2.Out -notmatch 'corvette_2' -and $r2.Out -match '1 declined') ($r.Out + $r2.Out)
+$r = Run @('family', 'remove', 'Fam17/Frigate')
+$fr = Get-Content "$f17\Frigate\bpo-notes.json" -Raw
+Check "v17 D family remove: the notes file remembers the decline (noFamilySuggestion) and the family is cleared" ($r.Code -eq 0 -and $fr -match '"noFamilySuggestion":\s*true' -and $fr -notmatch 'userFamily') ($r.Out + $fr)
 # v17 C: Family rules (words to ignore, words that split, names kept together) from settings.json
 foreach ($n in 'SHS Sloop', 'Sloop 2', 'Sloop Escort') { Copy-Item "$local\Ships\Bushy v2test" "$f17\$n" -Recurse; Remove-Item "$f17\$n\bpo-notes.json" -ErrorAction SilentlyContinue }
 $r = Run @('family', 'propose', '--name', 'sloop')
@@ -776,7 +783,7 @@ Check "v17 C with no words that split, the pair is kept together (Sloop Escort j
 Set-Content $sj $sjBefore -NoNewline -Encoding UTF8
 Remove-Item $f17 -Recurse -Force
 $cmF = Get-Content (Join-Path $PSScriptRoot '..\src\SEBlueprintOrganizer\CliMore.cs') -Raw
-Check "v17 family remove: the blueprint is remembered as declined (settings.json)" ($cmF -match 'sub == "remove" && changed\.Count > 0 && p\.S\.DeclineFamilySuggestions') ''
+Check "v17 D: declines are never written to settings.json any more" ($cmF -notmatch 'p\.S\.DeclineFamilySuggestions') ''
 $ofF = Get-Content (Join-Path $PSScriptRoot '..\src\SEBlueprintOrganizer\Organizer\OrganizerForm.cs') -Raw
 Check "v17 Suggested families opens on its own once after the first scan, never in test runs" ($ofF -match '!S\.FamilySuggestShown && st\.Total > 0 && !Program\.NoActivate && Environment\.GetEnvironmentVariable\("BPO_NO_PROMPT"\) != "1"') ''
 

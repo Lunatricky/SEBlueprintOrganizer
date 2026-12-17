@@ -38,7 +38,7 @@ namespace SEBlueprintOrganizer.Core
     /// <summary>
     /// v17: "Suggested families". Blueprints that are in no family yet are grouped by their name stem (<see cref="Stem"/>); a group of 2 or more becomes a
     /// suggestion for a new family, and a group whose stem matches exactly one existing family is offered for that family. Blueprints already in a family
-    /// are never suggested, and the ones the user left unselected (or took out of a family) are remembered (settings.json, FamilySuggestDeclined) and
+    /// are never suggested, and the ones the user left unselected (or took out of a family) are remembered (v17 D: the notes file, noFamilySuggestion) and
     /// never suggested again. The app never creates or merges a family on its own.
     /// </summary>
     public static class FamilyProposals
@@ -59,7 +59,7 @@ namespace SEBlueprintOrganizer.Core
 
         public static bool IsDeclined(BpEntry e, ICollection<string> declined)
         {
-            return e != null && declined != null && declined.Count > 0 && declined.Contains(DeclineKey(e));
+            return e != null && (e.NoFamilySuggestion || (declined != null && declined.Count > 0 && declined.Contains(DeclineKey(e))));   // v17 D: the notes file; the list is the old settings.json one
         }
 
         static HashSet<string> Set(IEnumerable<string> declined)
@@ -158,7 +158,7 @@ namespace SEBlueprintOrganizer.Core
             var all = (entries ?? new BpEntry[0]).Where(e => e != null).ToList();
             var fams = UserFamilies.Build(all);
             var no = Set(declined);
-            var free = all.Where(e => e.Error == null && string.IsNullOrWhiteSpace(e.UserFamily) && !no.Contains(DeclineKey(e)) && Stem(e.Name).Length > 0 && !FamilyNames.IsGameDefault(Stem(e.Name))).ToList();
+            var free = all.Where(e => e.Error == null && string.IsNullOrWhiteSpace(e.UserFamily) && !e.NoFamilySuggestion && !no.Contains(DeclineKey(e)) && Stem(e.Name).Length > 0 && !FamilyNames.IsGameDefault(Stem(e.Name))).ToList();
             var res = new List<ProposedFamily>();
             foreach (var g in free.GroupBy(e => Stem(e.Name)))
             {
@@ -215,6 +215,13 @@ namespace SEBlueprintOrganizer.Core
         {
             return (shown ?? new ProposedFamily[0]).SelectMany(p => p.Members.Where(m => !p.Selected || !m.Selected).Select(m => DeclineKey(m.E)))
                 .Where(k => k.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        /// <summary>v17 D: the blueprints to mark in their notes files after Create selected: every member left unselected (all members of an unselected suggestion).</summary>
+        public static List<BpEntry> DeclinedEntries(IEnumerable<ProposedFamily> shown)
+        {
+            return (shown ?? new ProposedFamily[0]).SelectMany(p => p.Members.Where(m => !p.Selected || !m.Selected).Select(m => m.E)).Where(e => e != null)
+                .GroupBy(e => e.Path ?? e.Name ?? "", StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList();
         }
 
         /// <summary>What Create selected does: family name -> member folders, only for suggestions that will be created (see <see cref="ProposedFamily.WillCreate"/>).</summary>
