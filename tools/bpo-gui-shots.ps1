@@ -1149,7 +1149,7 @@ $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
 function ScreenShot($d, $name) { $b = New-Object System.Drawing.Bitmap $d.Width, $d.Height; $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($d.Location, [System.Drawing.Point]::Empty, $d.Size); $g.Dispose(); $b.Save((Join-Path $Out "$name.png")); Write-Host "shot $name"; return $b }
 function BorderHits($b, $fx, $y) { $n = 0; foreach ($xx in 40, 120, 240, 360) { $px = $b.GetPixel($fx + $xx, $y); if ([Math]::Abs($px.R - $line.R) -lt 24 -and [Math]::Abs($px.G - $line.G) -lt 24 -and [Math]::Abs($px.B - $line.B) -lt 24) { $n++ } }; $n }
 function ComboDialogShot($title, $ok, $field, $name) {
-  $ma = New-Object 'object[]' 6; $ma[0] = [string]$title; $ma[1] = 'Add 2 blueprints to one family: related but different builds you want to keep.'; $ma[2] = $names.psobject.BaseObject; $ma[3] = 'Warthog'; $ma[4] = [string]$ok; $ma[5] = [string]$field
+  $ma = New-Object 'object[]' 8; $ma[6] = $null; $ma[7] = 0; $ma[0] = [string]$title; $ma[1] = 'Add 2 blueprints to one family: related but different builds you want to keep.'; $ma[2] = $names.psobject.BaseObject; $ma[3] = 'Warthog'; $ma[4] = [string]$ok; $ma[5] = [string]$field
   $md = $ft.GetMethod('MergeDialog', $BF).Invoke($null, $ma)
   $probs = $frameT.GetMethod('Problems').Invoke($null, @($md))
   V13Check ("$title dialog: the editable combo is framed and nothing covers the frame" + $(if ($probs.Count) { ' (' + ($probs -join '; ') + ')' } else { '' })) ($probs.Count -eq 0)
