@@ -1714,6 +1714,34 @@ V17Check ('wording: "select" / "selected", never "tick", in the two dialogs, the
 $tools = @($mstrip.Items | ? { $_.Text -like '*Tools*' })[0]
 V17Check 'Tools menu has Suggested families... and Family rules...' ($tools -ne $null -and @($tools.DropDownItems | ? { $_.Text -like 'Suggested families*' }).Count -eq 1 -and @($tools.DropDownItems | ? { $_.Text -like 'Family rules*' }).Count -eq 1)
 $sdw.Dispose(); $rdw.Dispose()
+# ---- v18: possible duplicates grouped by family. Inspect only: never press Kill. ----
+function V18Check($name, [bool]$ok) { if (-not $ok) { throw "v18 check failed: $name" }; Write-Host "ok  $name" }
+$v18 = "$sbLocal\Fam18"; Remove-Item $v18 -Recurse -Force -ErrorAction SilentlyContinue; New-Item -ItemType Directory -Force $v18 | Out-Null
+Copy-Item "$sbLocal\Ships\Bushy v2test" "$v18\Pigeon" -Recurse
+Copy-Item "$sbLocal\Ships\Bushy v2test" "$v18\Pigeon_2" -Recurse
+Remove-Item "$v18\Pigeon\bpo-notes.json", "$v18\Pigeon_2\bpo-notes.json" -ErrorAction SilentlyContinue
+(Get-Item "$v18\Pigeon\bp.sbc").LastWriteTime = (Get-Date).AddDays(-1)
+(Get-Item "$v18\Pigeon_2\bp.sbc").LastWriteTime = (Get-Date).AddDays(-10)
+Call $f 'RefreshIndex' @(); Pump 6000
+Call $f 'ShowTab' @('dup'); Pump 4000
+$dg18 = (Get $f '_dupGrid').psobject.BaseObject
+$hdr18 = $null
+foreach ($r in $dg18.Rows) {
+  $t = $r.Tag
+  if ($t -ne $null -and $t.GetType().Name -eq 'RootDupGroup' -and ([string]$r.Cells['name'].Value) -match 'Pigeon') { $hdr18 = $r; break }
+}
+V18Check 'Duplicates shows a collapsible Pigeon family header' ($hdr18 -ne $null -and ([string]$hdr18.Cells['name'].Value) -match '[▸▾]')
+$kill18 = @(AllCtl17 $f | ? { $_.AccessibleName -eq 'Kill all older copies in this family' })
+V18Check 'the Kill all older copies in this family button is on the Duplicates tab' ($kill18.Count -eq 1 -and $kill18[0].Text -like 'Kill all older copies in this family*')
+$dg18.ClearSelection(); $hdr18.Selected = $true; $dg18.CurrentCell = $hdr18.Cells[0]; Pump 400
+V18Check 'the family kill button is enabled on that header' ($kill18[0].Enabled)
+$m18 = $dg18.ContextMenuStrip; $ce18 = New-Object System.ComponentModel.CancelEventArgs
+[System.Windows.Forms.ToolStripDropDown].GetMethod('OnOpening', $BF).Invoke($m18, [object[]]@($ce18.psobject.BaseObject)) | Out-Null
+$killItem = @($m18.Items | ? { $_.Text -like 'Kill all older copies in this family*' -and $_.Available })
+V18Check 'the right-click menu offers Kill all older copies in this family, and it is not pressed' (-not $ce18.Cancel -and $killItem.Count -eq 1)
+Shot $f '150-duplicates-by-family'
+Remove-Item $v18 -Recurse -Force -ErrorAction SilentlyContinue
+
 Remove-Item $f17 -Recurse -Force -ErrorAction SilentlyContinue
 Call $f 'RefreshIndex' @(); Pump 4000
 Call $f 'ShowTab' @('lib'); Pump 500

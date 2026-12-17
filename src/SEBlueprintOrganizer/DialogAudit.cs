@@ -666,6 +666,36 @@ namespace SEBlueprintOrganizer
             return list;
         }
 
+        /// <summary>v18 M: the Duplicates tab has Kill all older copies in this family, on the button and on the menu. Nothing is killed.</summary>
+        static int V18SurfaceCheck(OrganizerForm f)
+        {
+            var bad = 0;
+            Action<string> fail = m => { bad++; Console.WriteLine("FAIL  v18 " + m); };
+            try
+            {
+                f.ShowTab("dup");
+                f.PerformLayout();
+                var kill = Descendants(f).OfType<Button>().FirstOrDefault(b => b.AccessibleName == "Kill all older copies in this family");
+                if (kill == null) fail("Duplicates is missing the button Kill all older copies in this family");
+                else if ((kill.Text ?? "").IndexOf("tick", StringComparison.OrdinalIgnoreCase) >= 0) fail("the family kill button says tick");
+                var grid = Field(f, "_dupGrid") as DataGridView;
+                if (grid == null || grid.ContextMenuStrip == null) fail("Duplicates grid has no menu");
+                else
+                {
+                    ToolStripItem found = null;
+                    foreach (ToolStripItem it in grid.ContextMenuStrip.Items)
+                    {
+                        if (it.Text != null && it.Text.IndexOf("Kill all older copies in this family", StringComparison.Ordinal) >= 0) found = it;
+                        if (it.Text != null && it.Text.IndexOf("tick", StringComparison.OrdinalIgnoreCase) >= 0) fail("a Duplicates menu item says tick: " + it.Text);
+                    }
+                    if (found == null) fail("the Duplicates menu is missing Kill all older copies in this family");
+                }
+            }
+            catch (Exception ex) { fail(ex.GetType().Name + ": " + ex.Message); }
+            Console.WriteLine("v18 suggestions and duplicates: " + bad + " problems");
+            return bad;
+        }
+
         public static int Run(AppSettings s)
         {
             var sandbox = Path.Combine(Path.GetTempPath(), "bpo-dialog-audit");
@@ -702,6 +732,10 @@ namespace SEBlueprintOrganizer
             try { comboBad = ComboBorderCheck(); }
             catch (Exception ex) { Console.WriteLine("FAIL  combo borders could not be checked: " + ex.GetType().Name + ": " + ex.Message); comboBad = 1; }
 
+            var v18Bad = 0;
+            try { v18Bad = V18SurfaceCheck(form()); }
+            catch (Exception ex) { Console.WriteLine("FAIL  v18 surface could not be checked: " + ex.GetType().Name + ": " + ex.Message); v18Bad = 1; }
+
             try { if (f != null) { f.Dispose(); } } catch { }
 
             int bad = 0;
@@ -714,7 +748,7 @@ namespace SEBlueprintOrganizer
                     + (ok ? "" : "\n        " + r.Problem));
             }
             Console.WriteLine(rows.Count + " dialogs checked, " + bad + " break the Cancel rule");
-            return bad == 0 && headBad == 0 && comboBad == 0 ? 0 : 1;
+            return bad == 0 && headBad == 0 && comboBad == 0 && v18Bad == 0 ? 0 : 1;
         }
     }
 }

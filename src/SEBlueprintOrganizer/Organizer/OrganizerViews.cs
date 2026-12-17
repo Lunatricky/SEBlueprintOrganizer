@@ -365,6 +365,11 @@ namespace SEBlueprintOrganizer
                 DeleteBlueprints(list);
                 _dupTicked.Clear();
             };
+            _dupKillFamily = Theme.Button("Kill all older copies in this family…"); _dupKillFamily.AccessibleName = "Kill all older copies in this family";
+            new ToolTip().SetToolTip(_dupKillFamily, "Kill every older copy in the family of the highlighted row. Each one is snapshotted into the recycle bin (Blueprints\\.history\\.bin) and then deleted. The newest and the most complete stay. Restorable from the History tab for " + HistoryStore.BinDays + " days.");
+            _dupKillFamily.ForeColor = Theme.Bad;
+            _dupKillFamily.Enabled = false;
+            _dupKillFamily.Click += (o, e) => KillOlderInFamily(RootDupCurrent());
             var selAll = Theme.Button("Select all duplicates"); selAll.AccessibleName = "Select all duplicates";
             new ToolTip().SetToolTip(selAll, "Select every exact and near duplicate in every family listed. The baseline of each group stays unselected.");
             selAll.Click += (o, e) => { DupFamilies.SelectAll(_dupFams, _dupTicked); RefreshDupTicks(); };
@@ -408,7 +413,7 @@ namespace SEBlueprintOrganizer
             var famRules = Theme.Button("Family rules…"); famRules.AccessibleName = "Family rules";   // v17 C
             new ToolTip().SetToolTip(famRules, "Words to ignore, words that split and names kept together when names are compared for Suggested families. Families are never changed.");
             famRules.Click += (o, e) => ShowFamilyRules();
-            bar.Controls.AddRange(new Control[] { _dupSearch, _dupDelete, selAll, _dupFamilyBtn, _dupOlderBtn, tickExact, keepAll, dupCmp, _possAll, _suggMerge, _suggDismiss, suggFams, famRules });
+            bar.Controls.AddRange(new Control[] { _dupSearch, _dupDelete, _dupKillFamily, selAll, _dupFamilyBtn, _dupOlderBtn, tickExact, keepAll, dupCmp, _possAll, _suggMerge, _suggDismiss, suggFams, famRules });
             bar.WrapContents = true;   // v12b: the filter labels may wrap to a second line; the head grows and the 12 px gap stays
             _dupFilters = new DupFilters();
             _dupFilterBar = new FilterBar(bar, () => RebuildDups(), () => _dupFilters.Clear(), flagLabel: "Selected only", getFlag: () => _dupFilters.SelectedOnly, setFlag: v => _dupFilters.SelectedOnly = v);
@@ -471,7 +476,7 @@ namespace SEBlueprintOrganizer
                 if (e.RowIndex < 0) return;
                 var row = _dupGrid.Rows[e.RowIndex];
                 var col = _dupGrid.Columns[e.ColumnIndex].Name;
-                if (row.Tag is DupFamily || row.Tag is SuggestGroup)
+                if (row.Tag is DupFamily || row.Tag is SuggestGroup || row.Tag is RootDupGroup)
                 {
                     e.CellStyle.BackColor = Theme.Panel;
                     e.CellStyle.Font = col == "name" ? new Font("Segoe UI Semibold", 9.5f) : Theme.Ui;
@@ -479,6 +484,8 @@ namespace SEBlueprintOrganizer
                     return;
                 }
                 if (row.Tag is SuggestRow) { e.CellStyle.ForeColor = col == "name" ? Theme.Txt : col == "dup" ? Theme.Acc : Theme.Dim; return; }
+                var hit = row.Tag as RootDupHit;
+                if (hit != null) { e.CellStyle.ForeColor = col == "dup" ? Theme.Warn : col == "name" ? Theme.Txt : Theme.Dim; return; }
                 var r = row.Tag as DupRow;
                 if (r == null) return;
                 if (col == "name") e.CellStyle.ForeColor = r.Kind == DupKind.Exact ? Theme.Bad : r.Kind == DupKind.Near ? Theme.Warn : r.Kind == DupKind.Baseline ? Theme.Ok : r.Kind == DupKind.Older ? Theme.Dim : r.Kind == DupKind.Part ? Theme.Part : r.Kind == DupKind.Docked ? Theme.Docked : Theme.Txt;
@@ -520,7 +527,10 @@ namespace SEBlueprintOrganizer
                 if (col == "tick")
                 {
                     var tsg = tag as SuggestGroup; var tsr = tag as SuggestRow;
+                    var rg = tag as RootDupGroup; var rh = tag as RootDupHit;
                     if (f != null) DupFamilies.Toggle(f, _dupTicked);   // family box: every duplicate of the family, or clear
+                    else if (rg != null) { ToggleRootDup(rg); return; }   // v18: the older copies of this family, or clear
+                    else if (rh != null) { if (rh.E == null) return; if (!_dupTicked.Remove(rh.E.Path)) _dupTicked.Add(rh.E.Path); }
                     else if (tsg != null) { if (tsg.G != null) PossibleCopies.Toggle(tsg.G, _dupTicked); }   // v13: all but the newest full blueprint, or clear
                     else if (tsr != null) { if (tsr.R == null || !tsr.R.CanSelect) return; if (!_dupTicked.Remove(tsr.E.Path)) _dupTicked.Add(tsr.E.Path); }
                     else
@@ -545,14 +555,21 @@ namespace SEBlueprintOrganizer
                     if (!_dupCollapsed.Remove(sg.CollapseKey)) _dupCollapsed.Add(sg.CollapseKey);
                     RebuildDups();
                 }
+                var rgHit = tag as RootDupGroup;
+                if (rgHit != null && col == "name" && e.X < ArrowHitWidth)
+                {
+                    if (!_dupCollapsed.Remove(rgHit.CollapseKey)) _dupCollapsed.Add(rgHit.CollapseKey);
+                    RebuildDups();
+                }
             };
             _dupGrid.CellDoubleClick += (o, e) =>
             {
                 if (e.RowIndex < 0) return;
                 var r = _dupGrid.Rows[e.RowIndex].Tag as DupRow;
                 var sr = _dupGrid.Rows[e.RowIndex].Tag as SuggestRow;
-                if (r == null && sr == null) return;
-                ShowTab("lib"); ShowDetail(r != null ? r.E : sr.E);
+                var rh = _dupGrid.Rows[e.RowIndex].Tag as RootDupHit;
+                if (r == null && sr == null && (rh == null || rh.E == null)) return;
+                ShowTab("lib"); ShowDetail(r != null ? r.E : sr != null ? sr.E : rh.E);
             };
             _dupGrid.CurrentCellChanged += (o, e) => UpdateDupButton();
             _dupGrid.SelectionChanged += (o, e) => UpdateDupSelectionInfo();
@@ -568,7 +585,7 @@ namespace SEBlueprintOrganizer
                 foreach (var p in paths) { if (allOn) _dupTicked.Remove(p); else _dupTicked.Add(p); }
                 RefreshDupTicks(); e.Handled = true;
             };
-            GridSort.Enable(_dupGrid, r => r.Tag is DupFamily || r.Tag is SuggestGroup);
+            GridSort.Enable(_dupGrid, r => r.Tag is DupFamily || r.Tag is SuggestGroup || r.Tag is RootDupGroup);
             _dupPanel.Controls.Add(_dupGrid);
             _dupPanel.Controls.Add(head);
         }
@@ -588,6 +605,10 @@ namespace SEBlueprintOrganizer
                 if (sg != null && sg.G != null) { foreach (var x in PossibleCopies.Selectable(sg.G)) if (!res.Contains(x)) res.Add(x); continue; }
                 var sr = row.Tag as SuggestRow;
                 if (sr != null && sr.R != null && (!selectableOnly || sr.R.CanSelect) && !res.Contains(sr.E.Path)) res.Add(sr.E.Path);
+                var rg = row.Tag as RootDupGroup;
+                if (rg != null) { foreach (var x in rg.Older) if (x != null && x.E != null && !res.Contains(x.E.Path)) res.Add(x.E.Path); continue; }
+                var rh = row.Tag as RootDupHit;
+                if (rh != null && rh.E != null && !res.Contains(rh.E.Path)) res.Add(rh.E.Path);
             }
             return res;
         }
@@ -595,7 +616,7 @@ namespace SEBlueprintOrganizer
         /// <summary>What Kill may kill out of a set of paths: duplicates, older versions and selectable Possible copies; never a baseline, a newest full blueprint, a canonical one or a family member's near copy.</summary>
         List<BpEntry> DupDeletable(ICollection<string> paths)
         {
-            var ok = new HashSet<string>(DupFamilies.AllSelectable(_dupFams).Concat(PossibleCopies.AllSelectable(_possible)), StringComparer.OrdinalIgnoreCase);
+            var ok = new HashSet<string>(DupFamilies.AllSelectable(_dupFams).Concat(PossibleCopies.AllSelectable(_possible)).Concat(RootDupPaths()), StringComparer.OrdinalIgnoreCase);
             return Entries.Where(x => paths.Contains(x.Path) && ok.Contains(x.Path)).ToList();
         }
 
@@ -604,6 +625,8 @@ namespace SEBlueprintOrganizer
             var m = new ContextMenuStrip { Renderer = new ToolStripProfessionalRenderer(new DarkColors()), BackColor = Theme.Panel, ForeColor = Theme.Txt };
             var sel = new ToolStripMenuItem("Select the highlighted"); var clr = new ToolStripMenuItem("Clear the highlighted");
             var del = new ToolStripMenuItem("Kill the highlighted…"); var cmp = new ToolStripMenuItem("Compare with baseline…"); var open = new ToolStripMenuItem("Open details");
+            var killFam = new ToolStripMenuItem("Kill all older copies in this family…") { Visible = false };
+            killFam.Click += (o, e) => KillOlderInFamily(RootDupCurrent());
             sel.Click += (o, e) => { foreach (var p in DupHighlighted(true)) _dupTicked.Add(p); RefreshDupTicks(); };
             clr.Click += (o, e) => { foreach (var p in DupHighlighted(true)) _dupTicked.Remove(p); RefreshDupTicks(); };
             del.Click += (o, e) => { var l = DupDeletable(DupHighlighted(true)); DeleteBlueprints(l); foreach (var x in l) _dupTicked.Remove(x.Path); };
@@ -628,7 +651,7 @@ namespace SEBlueprintOrganizer
             remFam.Click += (o, e) => RemoveFromFamilyUi(DupHighlightedEntries());
             dismissSug.Click += (o, e) => DismissSuggestion();
             var famSep = new ToolStripSeparator();
-            m.Items.AddRange(new ToolStripItem[] { sel, clr, del, addOne, new ToolStripSeparator(), cmp, open, famSep, addFam, remFam, mergeFam, unmergeFam, dismissSug });
+            m.Items.AddRange(new ToolStripItem[] { sel, clr, del, addOne, killFam, new ToolStripSeparator(), cmp, open, famSep, addFam, remFam, mergeFam, unmergeFam, dismissSug });
             m.Opening += (o, e) =>
             {
                 var n = DupHighlighted(true).Count; var rows = _dupGrid.SelectedRows.Count;
@@ -648,6 +671,9 @@ namespace SEBlueprintOrganizer
                 dismissSug.Visible = sug;
                 famSep.Visible = mergeFam.Visible || sug;
                 sel.Visible = clr.Visible = del.Visible = n > 0 || !sug;
+                var rg = RootDupCurrent();
+                killFam.Visible = rg != null && rg.Older.Count > 0;
+                killFam.Text = "Kill all older copies in this family…";
             };
             return m;
         }
@@ -684,6 +710,9 @@ namespace SEBlueprintOrganizer
                 var sg = r.Tag as SuggestGroup; var sr = r.Tag as SuggestRow;
                 if (sg != null && sg.G != null) r.Cells["tick"].Value = ToCheck(PossibleCopies.HeaderState(sg.G, _dupTicked));
                 else if (sr != null) r.Cells["tick"].Value = _dupTicked.Contains(sr.E.Path) ? CheckState.Checked : CheckState.Unchecked;
+                var rg = r.Tag as RootDupGroup; var rh = r.Tag as RootDupHit;
+                if (rg != null) r.Cells["tick"].Value = ToCheck(RootDupHeaderState(rg, _dupTicked));
+                else if (rh != null && rh.E != null) r.Cells["tick"].Value = _dupTicked.Contains(rh.E.Path) ? CheckState.Checked : CheckState.Unchecked;
             }
             _dupGrid.Invalidate();
             UpdateDupButton();
@@ -693,6 +722,7 @@ namespace SEBlueprintOrganizer
         {
             if (_dupDelete == null) return;
             _dupDelete.Text = "Kill selected (" + _dupTicked.Count + ")…"; _dupDelete.Enabled = _dupTicked.Count > 0;
+            if (_dupKillFamily != null) { var rg = RootDupCurrent(); _dupKillFamily.Enabled = rg != null && rg.Older.Count > 0; }
             if (_possAll != null) _possAll.Enabled = PossibleCopies.AllSelectable(_possible).Count > 0;
             if (_dupFamilyBtn != null) _dupFamilyBtn.Enabled = DupCurrentFamily() != null;
             if (_dupOlderBtn != null) _dupOlderBtn.Enabled = _dupFams.Any(f => f.OlderCount > 0);
@@ -705,13 +735,15 @@ namespace SEBlueprintOrganizer
             EnsureSuggestions();   // v12e: "Possible family" groups come in when they are ready
             _dupTicked.RemoveWhere(p => !Entries.Any(e => string.Equals(e.Path, p, StringComparison.OrdinalIgnoreCase)));
             _dupFams = DupFamilies.Build(Entries, Dups, FamPlace, Parts);
-            var valid = new HashSet<string>(DupFamilies.AllSelectable(_dupFams).Concat(PossibleCopies.AllSelectable(_possible)), StringComparer.OrdinalIgnoreCase);
+            _rootDups = RootDupGroups.Build(Entries, RootRules.From(S));
+            var valid = new HashSet<string>(DupFamilies.AllSelectable(_dupFams).Concat(PossibleCopies.AllSelectable(_possible)).Concat(RootDupPaths()), StringComparer.OrdinalIgnoreCase);
             _dupTicked.RemoveWhere(p => !valid.Contains(p));   // only duplicates and older versions can be selected (a baseline, the newest version and a canonical one never)
             var exact = _dupFams.Sum(f => f.ExactCount); var near = _dupFams.Sum(f => f.NearCount);
             var older = _dupFams.Sum(f => f.OlderCount);
             var parts = _dupFams.Sum(f => f.PartCount);
             var docked = _dupFams.Sum(f => f.DockedCount);   // v12b
-            _dupTitleBase = "Duplicates  ·  " + Plural.N(_dupFams.Count, "copies group", "copies groups") + ", " + Plural.N(exact, "exact copy", "exact copies") + ", " + Plural.N(near, "near copy", "near copies") + (older > 0 ? ", " + Plural.N(older, "older version") : "") + (parts > 0 ? ", " + Plural.N(parts, "part") : "") + (docked > 0 ? ", " + Plural.N(docked, "docked") : "") + (_suggestions != null && _suggestions.Count > 0 ? ", " + Plural.N(_suggestions.Count, "possible copies group", "possible copies groups") : "");
+            var rootOlder = _rootDups.Sum(g => g.Older.Count);
+            _dupTitleBase = "Duplicates  ·  " + Plural.N(_dupFams.Count, "copies group", "copies groups") + ", " + Plural.N(exact, "exact copy", "exact copies") + ", " + Plural.N(near, "near copy", "near copies") + (older > 0 ? ", " + Plural.N(older, "older version") : "") + (parts > 0 ? ", " + Plural.N(parts, "part") : "") + (docked > 0 ? ", " + Plural.N(docked, "docked") : "") + (_suggestions != null && _suggestions.Count > 0 ? ", " + Plural.N(_suggestions.Count, "possible copies group", "possible copies groups") : "") + (rootOlder > 0 ? ", " + Plural.N(rootOlder, "possible duplicate", "possible duplicates") + " in " + Plural.N(_rootDups.Count, "family", "families") : "");
             _dupTitle.Text = _dupTitleBase;
             var firstRow = _dupGrid.FirstDisplayedScrollingRowIndex;
             _dupGrid.SuspendLayout();
@@ -764,6 +796,7 @@ namespace SEBlueprintOrganizer
                     rows.Add(row);
                 }
             }
+            AddRootDupRows(rows, dq);
             AddSuggestionRows(rows, dq, ref dupShown);
             if (rows.Count == 0)
             {
