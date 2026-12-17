@@ -581,6 +581,8 @@ WriteBp9 "$local\Near\Totally different name" 7002 ((5001..5006) + (6001..6004))
 WriteBp9 "$local\Near\Frigate V2" 7003 (8001..8010)                              # similar name, nothing shared
 WriteBp9 "$local\Near\Other" 7004 (9001..9010)
 WriteBp9 "$local\Near\Frigate part" 7005 (5001..5004)                                     # all its ids are in Frigate, but 4 of 10 blocks: under the half-size cut
+# Written back to back, these bp.sbc files share one timestamp, so which near match is newest flips. The v10 check needs this one newer.
+(Get-Item -LiteralPath "$local\Near\Totally different name\bp.sbc").LastWriteTimeUtc = (Get-Item -LiteralPath "$local\Near\Frigate\bp.sbc").LastWriteTimeUtc.AddSeconds(2)
 # v11: a family with plain older versions: Rover_4 is the baseline of a near pair (with Rover_3), Rover_5 is the family's newest (plain), Rover and Rover_2 are older versions
 WriteBp9 "$local\Near\Rover" 7101 (2001..2010); Start-Sleep -Milliseconds 30
 WriteBp9 "$local\Near\Rover_2" 7102 (2101..2110); Start-Sleep -Milliseconds 30

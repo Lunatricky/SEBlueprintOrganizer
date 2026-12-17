@@ -165,6 +165,7 @@ namespace SEBlueprintOrganizer
                         Assign = AssignSuggestedNow,
                         RenameExisting = RenameSuggestedFamily,
                         FamilyNames = () => UserFamilyNames(),
+                        Library = () => Entries.ToList(),
                         Rules = RootRules.From(S),
                     };
                     using (var d = new SuggestedFamiliesDialog(props, actions))
@@ -203,7 +204,7 @@ namespace SEBlueprintOrganizer
         {
             oldName = (oldName ?? "").Trim();
             newName = (newName ?? "").Trim();
-            if (oldName.Length == 0 || newName.Length == 0 || string.Equals(oldName, newName, StringComparison.OrdinalIgnoreCase) || Idx == null) return false;
+            if (oldName.Length == 0 || newName.Length == 0 || string.Equals(oldName, newName, StringComparison.Ordinal) || Idx == null) return false;
             var dirs = Entries.Where(e => e != null && e.UserFamily != null && string.Equals(e.UserFamily.Trim(), oldName, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(e.Path)).Select(e => e.Path).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             if (dirs.Count == 0) return false;
             try
@@ -222,7 +223,7 @@ namespace SEBlueprintOrganizer
 
         void CreateSuggestedFamilies(List<ProposedFamily> shown)
         {
-            var plan = FamilyProposals.Plan(shown);
+            var plan = FamilyProposals.WithoutKeeperFollowers(FamilyProposals.Plan(shown), Entries.ToList(), RootRules.From(S));
             // v17 D: what was left unselected is remembered in each blueprint's notes file (it travels with the blueprint), snapshotted first
             var decl = FamilyProposals.DeclinedEntries(shown).Where(e => !e.NoFamilySuggestion).Select(e => e.Path).ToList();
             if (plan.Count == 0 && decl.Count == 0) { SetStatus("No family created"); return; }

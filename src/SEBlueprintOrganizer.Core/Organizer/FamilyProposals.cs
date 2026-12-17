@@ -213,6 +213,8 @@ namespace SEBlueprintOrganizer.Core
 
         /// <summary>v17 E: a name ending in a plain number: "_3", " 3", "-3", "(3)", "#3" (not "v3", "F35" or the end of a date).</summary>
         static readonly Regex SeriesNumber = new Regex(@"(?:[\s_\-]+|\s*\(|\s*#\s?)(\d+)\)?$", RegexOptions.Compiled);
+        /// <summary>v18 Q: a trailing copy mark on a blueprint folder, "_1" or "_2_1".</summary>
+        static readonly Regex CopySuffix = new Regex(@"(_\d+)+$", RegexOptions.Compiled);
         static readonly Regex DateEnd = new Regex(@"\d{1,4}[-.]\d{1,2}([-.]\d{1,4})?$", RegexOptions.Compiled);
 
         /// <summary>v17 E: the fewest numbered members that make a numbered series.</summary>
@@ -276,6 +278,123 @@ namespace SEBlueprintOrganizer.Core
                 if (i >= 0) res[i].Value.AddRange(dirs); else res.Add(new KeyValuePair<string, List<string>>(name, dirs));
             }
             return res;
+        }
+
+        /// <summary>v18 Q: a rename, including a case-only change ("beluga" to "Beluga"). The same text and a blank name are not.</summary>
+        public static bool RenameChanges(string current, string proposed)
+        {
+            current = (current ?? "").Trim();
+            proposed = (proposed ?? "").Trim();
+            return proposed.Length > 0 && !string.Equals(current, proposed, StringComparison.Ordinal);
+        }
+
+        /// <summary>
+        /// v18 Q: another existing family this rename would merge into. A case-only change of the family being renamed is not a merge.
+        /// Returns that family's listed name, or null.
+        /// </summary>
+        public static string MergeWarningName(string current, string proposed, IEnumerable<string> families)
+        {
+            if (!RenameChanges(current, proposed)) return null;
+            current = (current ?? "").Trim();
+            proposed = proposed.Trim();
+            foreach (var raw in families ?? new string[0])
+            {
+                if (string.IsNullOrWhiteSpace(raw)) continue;
+                var name = raw.Trim();
+                if (string.Equals(name, current, StringComparison.OrdinalIgnoreCase)) continue;
+                if (string.Equals(name, proposed, StringComparison.OrdinalIgnoreCase)) return name;
+            }
+            return null;
+        }
+
+        /// <summary>v18 Q: the name Make separate family offers. A trailing _1 / _2 is left off, so "Calypso_1" starts as "Calypso".</summary>
+        public static string SeparateName(string blueprintName)
+        {
+            var s = (blueprintName ?? "").Trim();
+            var t = CopySuffix.Replace(s, "").Trim();
+            return t.Length == 0 ? s : t;
+        }
+
+        /// <summary>
+        /// v18 Q: older copies of a keeper that was just given its own family. Same root family and variant, possible duplicates only.
+        /// Splitting an older copy releases nothing. The copies are not given a family here.
+        /// </summary>
+        public static List<string> OlderCopiesOfSplitKeepers(IList<BpEntry> library, IEnumerable<BpEntry> split, RootRules rules = null)
+        {
+            var splitPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var e in split ?? new BpEntry[0]) if (e != null && !string.IsNullOrEmpty(e.Path)) splitPaths.Add(e.Path);
+            var res = new List<string>();
+            if (splitPaths.Count == 0) return res;
+            var built = RootFamilies.Build(library, rules);
+            if (built == null || built.Families == null) return res;
+            foreach (var fam in built.Families)
+            {
+                if (fam == null || fam.Rows == null) continue;
+                var variants = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var row in fam.Rows)
+                {
+                    if (row == null || row.Secondary || row.E == null || string.IsNullOrEmpty(row.E.Path)) continue;
+                    if (!splitPaths.Contains(row.E.Path)) continue;
+                    if (row.Status != RootFamilies.KeeperNewest && row.Status != RootFamilies.KeeperComplete) continue;
+                    variants.Add(row.Variant ?? "");
+                }
+                if (variants.Count == 0) continue;
+                foreach (var row in fam.Rows)
+                {
+                    if (row == null || row.Secondary || row.E == null || string.IsNullOrEmpty(row.E.Path)) continue;
+                    if (row.Status != RootFamilies.PossibleDuplicate || !variants.Contains(row.Variant ?? "") || splitPaths.Contains(row.E.Path)) continue;
+                    if (!res.Any(p => string.Equals(p, row.E.Path, StringComparison.OrdinalIgnoreCase))) res.Add(row.E.Path);
+                }
+            }
+            return res;
+        }
+
+        /// <summary>
+        /// v18 Q: Create selected must not file an older copy into the suggestion when its keeper was split into a different family.
+        /// Left without a family of its own, the copy shows under that keeper's family.
+        /// </summary>
+        public static List<KeyValuePair<string, List<string>>> WithoutKeeperFollowers(IEnumerable<KeyValuePair<string, List<string>>> plan, IList<BpEntry> library, RootRules rules = null)
+        {
+            var built = RootFamilies.Build(library, rules);
+            var res = new List<KeyValuePair<string, List<string>>>();
+            foreach (var kv in plan ?? new KeyValuePair<string, List<string>>[0])
+            {
+                var drop = KeeperFollowerPaths(built, kv.Key);
+                var keep = new List<string>();
+                foreach (var path in kv.Value ?? new List<string>()) if (path == null || !drop.Contains(path)) keep.Add(path);
+                if (keep.Count > 0) res.Add(new KeyValuePair<string, List<string>>(kv.Key, keep));
+            }
+            return res;
+        }
+
+        static HashSet<string> KeeperFollowerPaths(RootPlan plan, string target)
+        {
+            var drop = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            target = (target ?? "").Trim();
+            if (plan == null || plan.Families == null) return drop;
+            foreach (var fam in plan.Families)
+            {
+                if (fam == null || fam.Rows == null) continue;
+                foreach (var row in fam.Rows)
+                {
+                    if (row == null || row.Secondary || row.E == null || row.Status != RootFamilies.PossibleDuplicate || string.IsNullOrEmpty(row.E.Path)) continue;
+                    string only = null;
+                    var several = false;
+                    foreach (var keeper in fam.Rows)
+                    {
+                        if (keeper == null || keeper.Secondary || keeper.E == null) continue;
+                        if (!string.Equals(keeper.Variant ?? "", row.Variant ?? "", StringComparison.Ordinal)) continue;
+                        if (keeper.Status != RootFamilies.KeeperNewest && keeper.Status != RootFamilies.KeeperComplete) continue;
+                        if (string.IsNullOrWhiteSpace(keeper.E.UserFamily)) continue;
+                        var uf = keeper.E.UserFamily.Trim();
+                        if (only == null) only = uf;
+                        else if (!string.Equals(only, uf, StringComparison.OrdinalIgnoreCase)) { several = true; break; }
+                    }
+                    if (several || only == null || string.Equals(only, target, StringComparison.OrdinalIgnoreCase)) continue;
+                    drop.Add(row.E.Path);
+                }
+            }
+            return drop;
         }
     }
 }

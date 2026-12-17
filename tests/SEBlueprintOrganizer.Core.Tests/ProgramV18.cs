@@ -727,5 +727,62 @@ namespace SEBlueprintOrganizer.Core.Tests
             var only = RootDupGroups.Visible(mixed[0], "", null, true, new HashSet<string>(StringComparer.OrdinalIgnoreCase) { picked });
             Eq("v18 Selected only leaves the unselected copies out of Kill all", "Calypso_1", Names18(only));
         }
+
+        /// <summary>v18 Q: case-only renames, a merge warning, a copy suffix left off Make separate family, and a split keeper's older copies stay out of the original family.</summary>
+        static void SuggestedEditTests()
+        {
+            Eq("v18 a case-only rename is a change", true, FamilyProposals.RenameChanges("beluga", "Beluga"));
+            Eq("v18 the same spelling is not a rename", false, FamilyProposals.RenameChanges("Beluga", "Beluga"));
+            Eq("v18 a blank name is not a rename", false, FamilyProposals.RenameChanges("Beluga", "  "));
+            Eq("v18 a case-only rename does not warn about a merge", null, FamilyProposals.MergeWarningName("beluga", "Beluga", new[] { "beluga", "Pike" }));
+            Eq("v18 renaming onto another family names that family", "Beluga", FamilyProposals.MergeWarningName("Pike", "beluga", new[] { "Beluga", "Pike" }));
+            Eq("v18 a new name does not warn", null, FamilyProposals.MergeWarningName("Pike", "Fleet", new[] { "Beluga", "Pike" }));
+
+            Eq("v18 Make separate family drops a trailing _1", "Calypso", FamilyProposals.SeparateName("Calypso_1"));
+            Eq("v18 Make separate family drops _2 and a second copy mark", "Calypso", FamilyProposals.SeparateName("Calypso_2_1"));
+            Eq("v18 a name without a copy suffix stays", "Calypso", FamilyProposals.SeparateName("Calypso"));
+            Eq("v18 a spaced number is not a copy suffix", "Missile 1", FamilyProposals.SeparateName("Missile 1"));
+
+            var keeper = Bp18("Calypso", 200); keeper.UserFamily = "Calypso ship";
+            var older = Bp18("Calypso_1", 100);
+            var older2 = Bp18("Calypso_2", 50);
+            var lib = new List<BpEntry> { keeper, older, older2 };
+            var released = FamilyProposals.OlderCopiesOfSplitKeepers(lib, new[] { keeper });
+            Eq("v18 splitting the keeper releases its older copies", "Calypso_1|Calypso_2", string.Join("|", released.Select(p => lib.First(e => string.Equals(e.Path, p, StringComparison.OrdinalIgnoreCase)).Name).ToArray()));
+            Eq("v18 those copies show under the new family", "Calypso ship: Calypso_1, Calypso_2", Groups18(RootDupGroups.Build(lib)));
+
+            var props = new List<ProposedFamily>
+            {
+                new ProposedFamily
+                {
+                    Name = "Calypso", Selected = true,
+                    Members = new List<ProposedMember>
+                    {
+                        new ProposedMember { E = older, Selected = true, StartSelected = true },
+                        new ProposedMember { E = older2, Selected = true, StartSelected = true },
+                    }
+                }
+            };
+            var plan = FamilyProposals.WithoutKeeperFollowers(FamilyProposals.Plan(props), lib);
+            Eq("v18 Create selected does not file the split keeper's older copies into the original family", 0, plan.Sum(kv => kv.Value.Count));
+            Eq("v18 splitting an older copy does not release the others", 0, FamilyProposals.OlderCopiesOfSplitKeepers(lib, new[] { older }).Count);
+
+            var plainKeeper = Bp18("Pike", 200);
+            var plainOld = Bp18("Pike_2", 100);
+            var plainLib = new List<BpEntry> { plainKeeper, plainOld };
+            var plainProps = new List<ProposedFamily>
+            {
+                new ProposedFamily
+                {
+                    Name = "Pike", Selected = true,
+                    Members = new List<ProposedMember>
+                    {
+                        new ProposedMember { E = plainKeeper, Selected = true },
+                        new ProposedMember { E = plainOld, Selected = true },
+                    }
+                }
+            };
+            Eq("v18 Create selected still files a keeper and its copies when the keeper was not split", 2, FamilyProposals.WithoutKeeperFollowers(FamilyProposals.Plan(plainProps), plainLib).Sum(kv => kv.Value.Count));
+        }
     }
 }

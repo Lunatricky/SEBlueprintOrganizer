@@ -13,6 +13,7 @@ namespace SEBlueprintOrganizer
         public Func<List<BpEntry>, string, bool> Assign;
         public Func<string, string, bool> RenameExisting;
         public Func<IList<string>> FamilyNames;
+        public Func<IList<BpEntry>> Library;
         public RootRules Rules;
     }
 
@@ -189,6 +190,7 @@ namespace SEBlueprintOrganizer
             if (members == null || members.Count == 0 || name.Length == 0) return;
             var entries = members.Select(m => m.E).Where(e => e != null).ToList();
             if (!CallAssign(entries, name)) return;
+            DetachOlderCopies(entries);
             foreach (var p in _props) p.Members.RemoveAll(m => members.Contains(m));
             _props.RemoveAll(p => p.Members.Count == 0);
             Changed = true;
@@ -199,8 +201,8 @@ namespace SEBlueprintOrganizer
         {
             var members = HighlightedMembers();
             if (members.Count == 0) return;
-            var first = members[0].E.Name ?? "";
-            using (var d = OrganizerForm.MergeDialog("Make separate family", Plural.N(members.Count, "blueprint") + " will be its own family, named after the first blueprint. You can change the name.", new[] { first }, first, "Make separate family", "Family name:"))
+            var first = FamilyProposals.SeparateName(members[0].E.Name);
+            using (var d = OrganizerForm.MergeDialog("Make separate family", Plural.N(members.Count, "blueprint") + " will be its own family, named after the first blueprint without a trailing copy number. You can change the name.", new[] { first }, first, "Make separate family", "Family name:"))
             {
                 if (d.ShowDialog(this) != DialogResult.OK) return;
                 ApplyFamily(members, (string)d.Tag);
@@ -230,8 +232,11 @@ namespace SEBlueprintOrganizer
             {
                 if (d.ShowDialog(this) != DialogResult.OK) return;
                 var name = ((string)d.Tag ?? "").Trim();
-                if (name.Length == 0 || string.Equals(name, current, StringComparison.OrdinalIgnoreCase)) return;
+                if (!FamilyProposals.RenameChanges(current, name)) return;
                 if (string.IsNullOrWhiteSpace(fam.Existing)) { fam.Name = name; Fill(); return; }
+                IList<string> families = _actions != null && _actions.FamilyNames != null ? _actions.FamilyNames() : new List<string>();
+                var merge = FamilyProposals.MergeWarningName(current, name, families);
+                if (merge != null && !ChoiceDialog.YesCancel(this, "\"" + current + "\" will be merged into \"" + merge + "\".", "Rename family", true, "Rename")) return;
                 if (!CallRename(fam.Existing, name)) return;
                 var old = fam.Existing;
                 foreach (var p in _props)
@@ -241,6 +246,17 @@ namespace SEBlueprintOrganizer
                 Changed = true;
                 Fill();
             }
+        }
+
+        /// <summary>v18 Q: a keeper taken into its own family. Its older copies leave the suggestion, so Create selected does not file them into it.</summary>
+        void DetachOlderCopies(List<BpEntry> split)
+        {
+            if (_actions == null || _actions.Library == null || split == null) return;
+            var paths = FamilyProposals.OlderCopiesOfSplitKeepers(_actions.Library(), split, _actions.Rules);
+            if (paths == null || paths.Count == 0) return;
+            var set = new HashSet<string>(paths, StringComparer.OrdinalIgnoreCase);
+            foreach (var p in _props)
+                p.Members.RemoveAll(m => m != null && m.E != null && !string.IsNullOrEmpty(m.E.Path) && set.Contains(m.E.Path));
         }
 
         void Toggle(object tag, bool refill = true)

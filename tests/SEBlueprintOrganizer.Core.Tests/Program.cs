@@ -118,6 +118,7 @@ namespace SEBlueprintOrganizer.Core.Tests
                 new KeyValuePair<string, Action>("v18 core and loose grid ids", CoreGridTests),
                 new KeyValuePair<string, Action>("v18 duplicate groups and the family picker", RootDupGroupTests),
                 new KeyValuePair<string, Action>("v18 kill all leaves checks and filters", RootDupKillTests),
+                new KeyValuePair<string, Action>("v18 suggested family edits", SuggestedEditTests),
                 new KeyValuePair<string, Action>("v18 family name from shared leading words", RootSharedNameTests),
                 new KeyValuePair<string, Action>("v17 declines only what was deselected", FamilyDeclineOnlyChangedTests),
                 new KeyValuePair<string, Action>("v17 Possible copies and words that split", PossibleCopiesSplitTests),
