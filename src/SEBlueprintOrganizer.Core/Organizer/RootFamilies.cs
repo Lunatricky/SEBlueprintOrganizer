@@ -138,6 +138,39 @@ namespace SEBlueprintOrganizer.Core
         }
 
         /// <summary>
+        /// v18 L: family names for Move to family. Names whose root is one of the selected blueprints' roots come first (A-Z),
+        /// then the rest (A-Z). Search is the picker's own list. Empty names and the same name twice are skipped. Nothing is written.
+        /// </summary>
+        public static List<string> PickerOrder(IEnumerable<BpEntry> rows, IEnumerable<string> familyNames, RootRules rules = null)
+        {
+            rules = rules ?? RootRules.Defaults();
+            var roots = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var e in rows ?? new BpEntry[0])
+            {
+                if (e == null || string.IsNullOrWhiteSpace(e.Name)) continue;
+                var parsed = RootRules.Parse(e.Name, rules);
+                if (parsed.Skip || string.IsNullOrEmpty(parsed.Root)) continue;
+                roots.Add(parsed.Root);
+            }
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var match = new List<string>();
+            var rest = new List<string>();
+            foreach (var raw in familyNames ?? new string[0])
+            {
+                if (string.IsNullOrWhiteSpace(raw)) continue;
+                var name = raw.Trim();
+                if (!seen.Add(name)) continue;
+                var parsed = RootRules.Parse(name, rules);
+                if (!parsed.Skip && !string.IsNullOrEmpty(parsed.Root) && roots.Contains(parsed.Root)) match.Add(name);
+                else rest.Add(name);
+            }
+            match.Sort((a, b) => string.Compare(a, b, StringComparison.OrdinalIgnoreCase));
+            rest.Sort((a, b) => string.Compare(a, b, StringComparison.OrdinalIgnoreCase));
+            match.AddRange(rest);
+            return match;
+        }
+
+        /// <summary>
         /// A shared core id (main grid, or a subgrid on a rotor, piston, hinge or wheel) is the same build.
         /// The same root keeps "shares a grid ID with". Different roots where both families have 2 or more
         /// blueprints stay separate, with "built from the same hull as", and no merge. A lone blueprint

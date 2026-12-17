@@ -568,5 +568,102 @@ namespace SEBlueprintOrganizer.Core.Tests
             var bentus = Plan18(Bp18("Bentus", 1), Bp18("SHS Bentus", 2), Bp18("Bentus even", 3));
             Eq("v18 Bentus still uses the shortest member name", "Bentus", bentus.ByRoot("bentus").Name);
         }
+
+        static string Groups18(List<RootDupGroup> groups)
+        {
+            if (groups == null) return "null";
+            return string.Join(" || ", groups.Select(g => g.Name + ": " + string.Join(", ", g.Older.Select(r => r.E.Name).ToArray())).ToArray());
+        }
+
+        /// <summary>v18 L: possible duplicates group by family. The row's own user family wins, else the one keeper family of that variant, else the root family name. The picker lists matching roots first.</summary>
+        static void RootDupGroupTests()
+        {
+            var ownKeeper = Bp18("Calypso", 200);
+            ownKeeper.UserFamily = "Calypso fleet";
+            var ownOlder = Bp18("Calypso_1", 100);
+            ownOlder.UserFamily = "Old line";
+            var own = RootDupGroups.Build(new[] { ownKeeper, ownOlder });
+            Eq("v18 a possible duplicate with its own user family is listed there", "Old line: Calypso_1", Groups18(own));
+            Eq("v18 the keeper is not in the kill list", true, own.All(g => g.Older.All(r => r.Status == RootFamilies.PossibleDuplicate)));
+
+            var followKeeper = Bp18("Calypso", 200);
+            followKeeper.UserFamily = "Calypso fleet";
+            var followOlder = Bp18("Calypso_1", 100);
+            Eq("v18 older copies follow the keeper's user family when that is the only one", "Calypso fleet: Calypso_1", Groups18(RootDupGroups.Build(new[] { followKeeper, followOlder })));
+
+            var newest = Bp18("Beluga", 300, 1, 100); newest.UserFamily = "Line A";
+            var complete = Bp18("Beluga_2", 100, 8, 100); complete.UserFamily = "Line B";
+            var mid = Bp18("Beluga_3", 200, 1, 100);
+            var split = RootDupGroups.Build(new[] { newest, complete, mid });
+            Eq("v18 two keeper families leave the older copy under the root family name", "Beluga: Beluga_3", Groups18(split));
+            Eq("v18 that older copy is still a possible duplicate", RootFamilies.PossibleDuplicate, split[0].Older[0].Status);
+
+            var unnamedNewest = Bp18("Beluga", 300, 1, 100);
+            var namedComplete = Bp18("Beluga_2", 100, 8, 100); namedComplete.UserFamily = "  Keepers  ";
+            var unnamedMid = Bp18("Beluga_3", 200, 1, 100);
+            Eq("v18 one named keeper family is enough, and the name is trimmed", "Keepers: Beluga_3", Groups18(RootDupGroups.Build(new[] { unnamedNewest, namedComplete, unnamedMid })));
+
+            var plain = Bp18("Carrier", 400); plain.UserFamily = "Carriers";
+            var plainOld = Bp18("Carrier_2", 100);
+            var heavy = Bp18("Heavy Carrier", 300, 4); heavy.UserFamily = "Heavies";
+            var heavyOld = Bp18("Heavy Carrier_2", 50, 4);
+            Eq("v18 each variant follows its own keeper family", "Carriers: Carrier_2 || Heavies: Heavy Carrier_2", Groups18(RootDupGroups.Build(new[] { plain, plainOld, heavy, heavyOld })));
+
+            var onlyKeepers = RootDupGroups.Build(new[] { Bp18("Pike", 200, 1), Bp18("Pike_2", 100, 5) });
+            Eq("v18 a family with only keepers has no kill group", 0, onlyKeepers.Count);
+
+            var calypso = Bp18("Calypso", 200, 3, 1200);
+            calypso.CoreIdsV = CoreGrids.Version; calypso.CoreGridIds = "10"; calypso.CoreBlocks = 800;
+            var calypso1 = Bp18("Calypso_1", 100, 12, 5000);
+            calypso1.CoreIdsV = CoreGrids.Version; calypso1.CoreGridIds = "10"; calypso1.CoreBlocks = 700;
+            var docked = RootDupGroups.Build(new[] { calypso, calypso1 });
+            Eq("v18 docked ships still leave one older copy under the family", "Calypso: Calypso_1", Groups18(docked));
+            Eq("v18 that header key is stable", "rootdup:Calypso", docked[0].CollapseKey);
+            Eq("v18 the docked copy is not flagged for blocks", null, docked[0].Older[0].Flag);
+
+            var a = Bp18("Calypso", 300);
+            var b = Bp18("Calypso_2", 200);
+            var c = Bp18("Calypso_1", 200);
+            Eq("v18 older copies sort newest first, then by name", "Calypso: Calypso_1, Calypso_2", Groups18(RootDupGroups.Build(new[] { a, b, c })));
+
+            var belugaOld = Bp18("Beluga_2", 50); belugaOld.UserFamily = "Archive";
+            var pikeOld = Bp18("Pike_2", 80); pikeOld.UserFamily = "archive";
+            Eq("v18 the same user family from two roots is one group, newest first", "Archive: Pike_2, Beluga_2", Groups18(RootDupGroups.Build(new[] { Bp18("Beluga", 100), belugaOld, Bp18("Pike", 90), pikeOld })));
+
+            var series = RootDupGroups.Build(new[] { Bp18("Missile 1", 1), Bp18("Missile 2", 2), Bp18("Missile 3", 3) });
+            Eq("v18 a numbered series keeps the newest out of the kill list", "Missile: Missile 2, Missile 1", Groups18(series));
+            Eq("v18 those older numbers are possible duplicates", true, series[0].Older.All(r => r.Status == RootFamilies.PossibleDuplicate));
+
+            var grids = RootDupGroups.Build(new[] { Bp18("Warthog", 300, 2, 500, "Large"), Bp18("Warthog_2", 200, 2, 500, "Large"), Bp18("Warthog_3", 250, 2, 500, "Small"), Bp18("Warthog_4", 100, 2, 500, "Small") });
+            Eq("v18 a different grid stays out, and both older copies stay in", "Warthog: Warthog_2, Warthog_4", Groups18(grids));
+            Eq("v18 the different-grid row stays out", true, grids[0].Older.All(r => r.E.Name != "Warthog_3"));
+
+            var sized = RootDupGroups.Build(new[] { Bp18("Bentus", 300, 1, 500), Bp18("Bentus_2", 200, 1, 480), Bp18("Bentus_3", 100, 1, 40) });
+            Eq("v18 a 5x different size is not an older copy", "Bentus: Bentus_2", Groups18(sized));
+
+            var manual = new RootPlan();
+            var fam = new RootFamily { Name = "Beluga", Root = "beluga" };
+            var secondary = new RootRow { E = Bp18("Beluga_2", 1), Status = RootFamilies.PossibleDuplicate, Secondary = true };
+            fam.Rows.Add(secondary);
+            fam.Rows.Add(new RootRow { E = Bp18("Beluga_3", 2), Status = RootFamilies.PossibleDuplicate });
+            fam.AlsoRows.Add(secondary);
+            manual.Families.Add(fam);
+            Eq("v18 a secondary row is not an older copy", "Beluga: Beluga_3", Groups18(RootDupGroups.Build(manual)));
+            Eq("v18 a null plan has no groups", 0, RootDupGroups.Build((RootPlan)null).Count);
+
+            var selected = new[] { Bp18("Warthog", 1), Bp18("TORCH Warthog MK.III", 2) };
+            var names = new[] { "zebra", "Warthog line", "Alpha", "SHS Warthog", "warthog spare", "", "  ", "Warthog line", "Pike", null };
+            Eq("v18 Warthog families sort before unrelated names", "SHS Warthog|Warthog line|warthog spare|Alpha|Pike|zebra", string.Join("|", RootFamilies.PickerOrder(selected, names).ToArray()));
+
+            var both = RootFamilies.PickerOrder(new[] { Bp18("Pike", 1), Bp18("Warthog", 2) }, new[] { "Alpha", "Pike line", "Warthog", "Beta" });
+            Eq("v18 every selected root is listed first", "Pike line|Warthog|Alpha|Beta", string.Join("|", both.ToArray()));
+            Eq("v18 no matching root leaves the names A-Z", "alpha|Mid|Zebra", string.Join("|", RootFamilies.PickerOrder(new[] { Bp18("Oddball", 1) }, new[] { "Zebra", "alpha", "Mid" }).ToArray()));
+            Eq("v18 a blank picker is empty", 0, RootFamilies.PickerOrder(null, null).Count);
+
+            var trimmed = RootFamilies.PickerOrder(new[] { Bp18("Warthog", 1) }, new[] { "  warthog line  ", "Warthog Line" });
+            Eq("v18 the first casing is kept and a repeat is dropped", "warthog line", string.Join("|", trimmed.ToArray()));
+            var skipped = RootFamilies.PickerOrder(new[] { Bp18("Small Grid 4415", 1), Bp18("Warthog", 2) }, new[] { "Small Grid 4415", "Zebra" });
+            Eq("v18 a game-default name is not a matching root", "Small Grid 4415|Zebra", string.Join("|", skipped.ToArray()));
+        }
     }
 }
