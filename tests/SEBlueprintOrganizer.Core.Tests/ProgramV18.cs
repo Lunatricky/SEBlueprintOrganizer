@@ -501,6 +501,24 @@ namespace SEBlueprintOrganizer.Core.Tests
             var carried = RootFamilies.Build(new[] { alpha, beta });
             Eq("v18 a shared docked grid is only a note", true, carried.Primary.All(r => r.IdNote == "carries the same docked grid") && carried.IdGroups.Count == 1 && !carried.IdGroups[0].SameBuild);
 
+            var shipA = BlueprintIndex.Parse(WriteBp(Path.Combine(Tmp, "v18-mantis", "Mantis III"),
+                GridWithId(100, "Mantis III", "0", Armor18(0, 10001), Armor18(1, 10002))));
+            var shipB = BlueprintIndex.Parse(WriteBp(Path.Combine(Tmp, "v18-mantis", "Mantis III_2"),
+                GridWithId(100, "Mantis III", "0", Armor18(0, 10011), Armor18(1, 10012))));
+            var shipC = BlueprintIndex.Parse(WriteBp(Path.Combine(Tmp, "v18-mantis", "Mantis III 3"),
+                GridWithId(100, "Mantis III", "0", Armor18(0, 10021), Armor18(1, 10022))));
+            var nestBlocks = new[] { Armor18(0, 9001), Armor18(1, 9002), Armor18(2, 9003), Armor18(3, 9004), Armor18(4, 9005), Armor18(5, 9006) };
+            var nest = BlueprintIndex.Parse(WriteBp(Path.Combine(Tmp, "v18-nest", "Dragon's Nest"),
+                GridWithId(900, "Dragon's Nest", "0", nestBlocks),
+                GridWithId(100, "Mantis III", "30", Armor18(0, 11001, "<ConnectedEntityId>9001</ConnectedEntityId>"), Armor18(1, 11002))));
+            Eq("v18 the ship's own named grid is its core", "100", shipA.CoreGridIds);
+            Eq("v18 Dragon's Nest keeps the station as the core and the docked ship as loose", true, nest.CoreGridIds == "900" && nest.LooseGridIds == "100" && nest.MainGridId == "900");
+            var held = RootFamilies.Build(new[] { shipA, shipB, shipC, nest });
+            Eq("v18 several saves of one ship, main grid under the ship's own name, are the same build", true, held.IdGroups.Any(g => g.SameBuild && g.Members.Count == 3 && g.Members.Contains(shipA) && g.Members.Contains(shipB) && g.Members.Contains(shipC)));
+            Eq("v18 those saves note each other", true, held.Primary.Where(r => r.E != nest).All(r => r.IdNote != null && r.IdNote.StartsWith("shares a grid ID with ")));
+            Eq("v18 Dragon's Nest only carries the same docked grid", "carries the same docked grid", held.Primary.First(r => r.E == nest).IdNote);
+            Eq("v18 Dragon's Nest is not in the same-build group", true, held.IdGroups.Where(g => g.SameBuild).All(g => !g.Members.Contains(nest)));
+
             var local = Path.Combine(Tmp, "v18-reuse", "local");
             WriteBp(Path.Combine(local, "Ships", "One"), Grid("One", "0", Armor18(0, 1)));
             var cache = Path.Combine(Tmp, "v18-reuse", "bpindex.json");

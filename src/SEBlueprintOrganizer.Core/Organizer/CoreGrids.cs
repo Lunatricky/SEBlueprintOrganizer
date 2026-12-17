@@ -127,6 +127,7 @@ namespace SEBlueprintOrganizer.Core
 
             int skipComp = -1;
             string skipId = null;
+            // The host skip applies only when a smaller grid's name matches the blueprint name better than the largest grid's name.
             if (pointed >= 0)
             {
                 coreComp = find(pointed);
