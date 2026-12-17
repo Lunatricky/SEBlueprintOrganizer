@@ -469,13 +469,22 @@ namespace SEBlueprintOrganizer.Core
                         row.Status = PossibleDuplicate;
                         row.Selected = false;
                         row.Reason = "possible duplicate of " + (moreGrids ? best.E.Name + " / " : "") + newest.E.Name;
-                        if (moreBlocks && ReferenceEquals(i, best)) row.Flag = "older copy has more blocks (" + CoreBlockCount(best.E) + " vs " + CoreBlockCount(newest.E) + "), not selected";
+                        if (moreBlocks && ReferenceEquals(i, best) && CoreBlocksWorthFlagging(CoreBlockCount(best.E), CoreBlockCount(newest.E)))
+                            row.Flag = "older copy has more blocks (" + CoreBlockCount(best.E) + " vs " + CoreBlockCount(newest.E) + "), not selected";
                     }
                     if (series != null) { row.Selected = false; row.Reason = row.Reason + "; " + series; }
                     fam.Rows.Add(row);
                 }
             }
             if (notes.Count > 0) fam.Note = string.Join("; ", notes.ToArray());
+        }
+
+        /// <summary>v18 P: the more-blocks flag needs at least 2% more core blocks and at least 10 more. One extra block stays quiet.</summary>
+        static bool CoreBlocksWorthFlagging(int older, int newest)
+        {
+            int extra = older - newest;
+            if (extra < 10) return false;
+            return (long)extra * 100 >= (long)newest * 2;
         }
 
         /// <summary>Blocks on the core grids. CoreBlocks when the index has them; otherwise Blocks (an older cache, or a row built without a parse).</summary>

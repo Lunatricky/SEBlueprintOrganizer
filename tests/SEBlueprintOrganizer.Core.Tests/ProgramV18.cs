@@ -194,6 +194,23 @@ namespace SEBlueprintOrganizer.Core.Tests
             var coreHeavier = Plan18(calypso, calypso1);
             Eq("v18 more core blocks still raises the flag, and the numbers are the core counts", "unselected | " + RootFamilies.PossibleDuplicate + " | possible duplicate of Calypso | older copy has more blocks (1500 vs 800), not selected", Show18(Row18(coreHeavier.ByRoot("calypso"), "Calypso_1")));
 
+            var oneNew = Bp18("Calypso", 200, 1, 3185); oneNew.CoreIdsV = CoreGrids.Version; oneNew.CoreGridIds = "10"; oneNew.CoreBlocks = 3185;
+            var oneOld = Bp18("Calypso_1", 100, 1, 3186); oneOld.CoreIdsV = CoreGrids.Version; oneOld.CoreGridIds = "10"; oneOld.CoreBlocks = 3186;
+            Eq("v18 one more core block does not raise the flag", null, Row18(Plan18(oneNew, oneOld).ByRoot("calypso"), "Calypso_1").Flag);
+            Eq("v18 one more core block is still a possible duplicate", RootFamilies.PossibleDuplicate, Row18(Plan18(oneNew, oneOld).ByRoot("calypso"), "Calypso_1").Status);
+
+            var pctNew = Bp18("Beluga", 200, 1, 10000); pctNew.CoreIdsV = CoreGrids.Version; pctNew.CoreGridIds = "10"; pctNew.CoreBlocks = 10000;
+            var pctOld = Bp18("Beluga_2", 100, 1, 10010); pctOld.CoreIdsV = CoreGrids.Version; pctOld.CoreGridIds = "10"; pctOld.CoreBlocks = 10010;
+            Eq("v18 ten more core blocks under 2% does not raise the flag", null, Row18(Plan18(pctNew, pctOld).ByRoot("beluga"), "Beluga_2").Flag);
+
+            var fewNew = Bp18("Pike", 200, 1, 100); fewNew.CoreIdsV = CoreGrids.Version; fewNew.CoreGridIds = "10"; fewNew.CoreBlocks = 100;
+            var fewOld = Bp18("Pike_2", 100, 1, 102); fewOld.CoreIdsV = CoreGrids.Version; fewOld.CoreGridIds = "10"; fewOld.CoreBlocks = 102;
+            Eq("v18 two percent with fewer than 10 blocks does not raise the flag", null, Row18(Plan18(fewNew, fewOld).ByRoot("pike"), "Pike_2").Flag);
+
+            var edgeNew = Bp18("Bentus", 200, 1, 500); edgeNew.CoreIdsV = CoreGrids.Version; edgeNew.CoreGridIds = "10"; edgeNew.CoreBlocks = 500;
+            var edgeOld = Bp18("Bentus_2", 100, 1, 510); edgeOld.CoreIdsV = CoreGrids.Version; edgeOld.CoreGridIds = "10"; edgeOld.CoreBlocks = 510;
+            Eq("v18 ten core blocks and two percent raises the flag", "older copy has more blocks (510 vs 500), not selected", Row18(Plan18(edgeNew, edgeOld).ByRoot("bentus"), "Bentus_2").Flag);
+
             var staleNew = Bp18("Beluga", 200, 2, 400); staleNew.CoreIdsV = CoreGrids.Version - 1; staleNew.CoreBlocks = 9000;
             var staleOld = Bp18("Beluga_2", 100, 2, 900); staleOld.CoreIdsV = CoreGrids.Version - 1; staleOld.CoreBlocks = 1;
             Eq("v18 an older cache falls back to the entry block count", "older copy has more blocks (900 vs 400), not selected", Row18(Plan18(staleNew, staleOld).ByRoot("beluga"), "Beluga_2").Flag);
