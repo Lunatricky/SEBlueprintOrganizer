@@ -293,7 +293,7 @@ namespace SEBlueprintOrganizer.Core
                     try { sbc = new FileInfo(System.IO.Path.Combine(dir, "bp.sbc")); }
                     catch { continue; }
                     BpEntry cached;
-                    if (old.TryGetValue(dir, out cached) && cached.SbcTicks == sbc.LastWriteTimeUtc.Ticks && cached.SbcSize == sbc.Length && cached.SigsCurrent)
+                    if (old.TryGetValue(dir, out cached) && cached.SbcTicks == sbc.LastWriteTimeUtc.Ticks && cached.SbcSize == sbc.Length && cached.SigsCurrent && cached.CoreIdsV == CoreGrids.Version)
                     {
                         var e = cached.Clone();
                         e.CreatedTicks = CreatedTicksOf(dir, sbc);
@@ -526,6 +526,7 @@ namespace SEBlueprintOrganizer.Core
                         e.IdCount = idCount; e.IdSketch = BlockIdSketch.Encode(sketch);
                         e.GridIds = v.GridIds.Count == 0 ? null : string.Join(",", v.GridIds.Distinct().OrderBy(x => x, StringComparer.Ordinal));
                         e.ProjBlocks = v.ProjBlocks; e.NestedProjBlocks = v.NestedProjBlocks; e.NestedProj = v.NestedProjections;
+                        CoreGrids.Apply(e, v.Core);
                         foreach (var kv in v.Where) kv.Key.Projection = kv.Value.Label;
                         small = v.Small; large = v.Large;
                     }
@@ -549,6 +550,7 @@ namespace SEBlueprintOrganizer.Core
             public readonly List<uint> Ids = new List<uint>();
             public readonly List<string> GridIds = new List<string>();
             public int ProjBlocks, NestedProjBlocks;
+            public readonly CoreGrids.Acc Core = new CoreGrids.Acc();
             readonly HashSet<Tuple<GridCtx, string>> _nestedProjections = new HashSet<Tuple<GridCtx, string>>();
             public int NestedProjections { get { return _nestedProjections.Count; } }
 
@@ -557,18 +559,22 @@ namespace SEBlueprintOrganizer.Core
 
             public override void GridStart(GridCtx g)
             {
-                if (!g.Projected) E.Grids++;
+                if (!g.Projected) { E.Grids++; Core.BeginGrid(); }
                 // a grid held by a projector that is inside a projection: that projector's projection is a nested one (counted once per projector)
                 else if (Depth(g) == 2) _nestedProjections.Add(Tuple.Create(g.Parent, g.Projector));
                 _open.Push(new GridHashSig { Projected = g.Projected });
             }
-            public override void GridEnd(GridCtx g) { if (_open.Count > 0) GridHashes.Add(_open.Pop().Hash()); }
+            public override void GridEnd(GridCtx g)
+            {
+                if (!g.Projected) Core.EndGrid(g.Name);
+                if (_open.Count > 0) GridHashes.Add(_open.Pop().Hash());
+            }
             public override bool GridField(GridCtx g, XmlReader r)
             {
                 if (r.LocalName == "EntityId")
                 {
                     var id = r.ReadElementContentAsString().Trim();
-                    if (!g.Projected && id.Length > 0 && id != "0") GridIds.Add(id);
+                    if (!g.Projected && id.Length > 0 && id != "0") { GridIds.Add(id); Core.GridId(id); }
                     return true;
                 }
                 if (r.LocalName != "GridSizeEnum") return false;
@@ -579,17 +585,18 @@ namespace SEBlueprintOrganizer.Core
             }
             public override void ProjectorBlock(GridCtx g, string t, string st, string n, int x, int y, int z)
             {
-                if (!g.Projected) E.Blocks++; else CountProjected(g);
+                if (!g.Projected) { E.Blocks++; Core.CountBlock(); } else CountProjected(g);
                 if (_open.Count > 0) _open.Peek().Blocks.Add(GridHash.Signature(t, st, x + "," + y + "," + z, null, null, null));
             }
             public override void Block(GridCtx g, XmlReader r, string type)
             {
-                if (!g.Projected) E.Blocks++; else CountProjected(g);
+                if (!g.Projected) { E.Blocks++; Core.CountBlock(); } else CountProjected(g);
                 bool isPb = type == "MyObjectBuilder_MyProgrammableBlock" || type.EndsWith(":MyObjectBuilder_MyProgrammableBlock");
                 var f = r.IsEmptyElement ? new BlockFields() : ReadBlock(r, isPb);
                 if (r.IsEmptyElement) r.Read();
                 if (_open.Count > 0) _open.Peek().Blocks.Add(GridHash.Signature(type, f.Subtype, f.Min, f.Orientation, f.Color, f.Skin));
-                if (!g.Projected && !string.IsNullOrEmpty(f.EntityId) && f.EntityId != "0") Ids.Add(BlockIdSketch.HashId(f.EntityId));
+                if (!g.Projected && !string.IsNullOrEmpty(f.EntityId) && f.EntityId != "0") { Ids.Add(BlockIdSketch.HashId(f.EntityId)); Core.BlockId(f.EntityId); }
+                if (!g.Projected) Core.Top(f.TopBlockId);
                 if (isPb)
                 {
                     var pb = MakePb(f);
@@ -611,6 +618,10 @@ namespace SEBlueprintOrganizer.Core
         {
             public string Subtype, Min, Orientation, Color, Skin;
             public string Name, Program, EntityId;
+            /// <summary>v18: the block a rotor, piston, hinge or wheel is attached to. Not part of the grid hash.</summary>
+            public string TopBlockId;
+            /// <summary>v18: the block a connector, landing gear or merge block holds. Not a mechanical link, and not part of the grid hash.</summary>
+            public string ConnectedEntityId;
             public int Number;
         }
 
@@ -635,6 +646,8 @@ namespace SEBlueprintOrganizer.Core
                             case "ColorMaskHSV": f.Color = sub.GetAttribute("x") + "," + sub.GetAttribute("y") + "," + sub.GetAttribute("z"); sub.Skip(); continue;
                             case "SkinSubtypeId": f.Skin = sub.ReadElementContentAsString(); continue;
                             case "EntityId": f.EntityId = sub.ReadElementContentAsString().Trim(); continue;
+                            case "TopBlockId": f.TopBlockId = sub.ReadElementContentAsString().Trim(); continue;
+                            case "ConnectedEntityId": f.ConnectedEntityId = sub.ReadElementContentAsString().Trim(); continue;
                         }
                         if (isPb)
                         {

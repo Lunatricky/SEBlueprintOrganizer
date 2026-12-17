@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using SEBlueprintOrganizer.Core;
 
@@ -259,6 +260,100 @@ namespace SEBlueprintOrganizer.Core.Tests
 
             var quiet = Plan18(Bp18("Quiet", 1), Bp18("Quiet_2", 2));
             Eq("v18 no shared id adds nothing", true, quiet.IdGroups.Count == 0 && quiet.Primary.All(r => r.IdNote == null));
+        }
+
+        static string Armor18(int x, long entity, string extra = "")
+        {
+            return Block("MyObjectBuilder_CubeBlock", "LargeBlockArmorBlock", x, 0, 0, null, null, entity, "0,0,0", extra);
+        }
+
+        /// <summary>v18 B: core grids are the main grid plus rotor/piston/hinge/wheel subgrids. A connector stays loose. The SHS base is skipped when the name points at the ship.</summary>
+        static void CoreGridTests()
+        {
+            var plain = Block("MyObjectBuilder_CubeBlock", "LargeBlockArmorBlock", 0, 0, 0, null, "111", 5);
+            var linked = Block("MyObjectBuilder_CubeBlock", "LargeBlockArmorBlock", 0, 0, 0, null, "111", 5, "0,0,0", "<TopBlockId>9</TopBlockId><ConnectedEntityId>8</ConnectedEntityId>");
+            var ha = BlueprintIndex.Parse(WriteBp(Path.Combine(Tmp, "v18-hash-a"), Grid("Ship", "0", plain)));
+            var hb = BlueprintIndex.Parse(WriteBp(Path.Combine(Tmp, "v18-hash-b"), Grid("Ship", "0", linked)));
+            Eq("v18 a TopBlockId does not change the grid hash", ha.GridHash, hb.GridHash);
+            Eq("v18 a TopBlockId does not change the block count", ha.Blocks, hb.Blocks);
+            Eq("v18 core ids are stamped with the version", CoreGrids.Version, hb.CoreIdsV);
+
+            var mech = BlueprintIndex.Parse(WriteBp(Path.Combine(Tmp, "v18-mech", "Warthog"),
+                GridWithId(1000, "Warthog", "0", Armor18(0, 2001), Armor18(1, 2002)),
+                GridWithId(3000, "Turret", "5", Armor18(0, 4001, "<TopBlockId>2001</TopBlockId>"))));
+            Eq("v18 a rotor subgrid is part of the core", "1000,3000", mech.CoreGridIds);
+            Eq("v18 a rotor subgrid is not loose", null, mech.LooseGridIds);
+            Eq("v18 the main grid is the largest core grid", "1000", mech.MainGridId);
+            Eq("v18 both real grids are still counted", 2, mech.Grids);
+
+            var dock = BlueprintIndex.Parse(WriteBp(Path.Combine(Tmp, "v18-dock", "Warthog"),
+                GridWithId(1000, "Warthog", "0", Armor18(0, 2001), Armor18(1, 2002)),
+                GridWithId(3000, "Pod", "5", Armor18(0, 4001, "<ConnectedEntityId>2001</ConnectedEntityId>"))));
+            Eq("v18 a connector does not join the core", "1000", dock.CoreGridIds);
+            Eq("v18 a connector-held grid is loose", "3000", dock.LooseGridIds);
+            Check("v18 the loose grid stays in the old grid-id list", (dock.GridIds ?? "").Contains("3000"));
+
+            var projected = BlueprintIndex.Parse(WriteBp(Path.Combine(Tmp, "v18-proj", "Warthog"),
+                GridWithId(1000, "Warthog", "0", Armor18(0, 2001), Projector("Bay", 3, GridWithId(9999, "Ghost", "0", Armor18(0, 8888))))));
+            Eq("v18 a projected grid is not a core id", "1000", projected.CoreGridIds);
+            Eq("v18 a projected grid is not loose", null, projected.LooseGridIds);
+            Eq("v18 a projected grid is not a grid id", "1000", projected.GridIds);
+            Eq("v18 a projector counts as a block of its grid, the projection does not", 2, projected.Blocks);
+
+            var hostBlocks = new[] { Armor18(0, 7000), Armor18(1, 7001), Armor18(2, 7002), Armor18(3, 7003), Armor18(4, 7004), Armor18(5, 7005) };
+            var warthog = BlueprintIndex.Parse(WriteBp(Path.Combine(Tmp, "v18-shs", "SHS Warthog"),
+                GridWithId(42, "SHS Base", "0", hostBlocks),
+                GridWithId(99, "Warthog", "30", Armor18(0, 8001), Armor18(1, 8002))));
+            Eq("v18 the SHS base is not a core id when the name points at the ship", "99", warthog.CoreGridIds);
+            Eq("v18 the SHS base is not loose either", null, warthog.LooseGridIds);
+            Eq("v18 the ship grid is the main grid", "99", warthog.MainGridId);
+            Check("v18 the base id is still a grid id", (warthog.GridIds ?? "").Contains("42") && (warthog.GridIds ?? "").Contains("99"));
+
+            var attached = BlueprintIndex.Parse(WriteBp(Path.Combine(Tmp, "v18-shs-rotor", "SHS Warthog"),
+                GridWithId(42, "Base", "0", hostBlocks),
+                GridWithId(99, "Warthog", "30", Armor18(0, 8001, "<TopBlockId>7000</TopBlockId>"), Armor18(1, 8002))));
+            Eq("v18 a rotor-attached base drops only the largest grid's id", "99", attached.CoreGridIds);
+            Eq("v18 a rotor-attached base is not loose", null, attached.LooseGridIds);
+
+            var yard = BlueprintIndex.Parse(WriteBp(Path.Combine(Tmp, "v18-yard", "SHS - Shipyard"),
+                GridWithId(42, "Shipyard", "0", hostBlocks),
+                GridWithId(99, "Crane", "30", Armor18(0, 8001), Armor18(1, 8002))));
+            Eq("v18 a name that matches the largest grid does not skip it", "42", yard.CoreGridIds);
+            Eq("v18 the smaller grid stays loose", "99", yard.LooseGridIds);
+
+            var mantis = BlueprintIndex.Parse(WriteBp(Path.Combine(Tmp, "v18-shs", "SHS Mantis"),
+                GridWithId(42, "SHS Base", "0", hostBlocks),
+                GridWithId(77, "Mantis", "30", Armor18(0, 8101), Armor18(1, 8102))));
+            var sharedBase = RootFamilies.Build(new[] { warthog, mantis });
+            Eq("v18 two ships on the same SHS base are not the same build", true, sharedBase.IdGroups.Count == 0 && sharedBase.Primary.All(r => r.IdNote == null));
+
+            var copy = BlueprintIndex.Parse(WriteBp(Path.Combine(Tmp, "v18-shs", "SHS Warthog 2"),
+                GridWithId(42, "SHS Base", "0", hostBlocks),
+                GridWithId(99, "Warthog", "30", Armor18(0, 8201), Armor18(1, 8202))));
+            var sameShip = RootFamilies.Build(new[] { warthog, copy });
+            Eq("v18 the same ship grid is a same-build match", true, sameShip.IdGroups.Count == 1 && sameShip.IdGroups[0].SameBuild && sameShip.Primary.All(r => r.IdNote != null && r.IdNote.StartsWith("shares a grid ID with ")));
+
+            var alpha = BlueprintIndex.Parse(WriteBp(Path.Combine(Tmp, "v18-carry", "Alpha"),
+                GridWithId(1, "Alpha", "0", Armor18(0, 101), Armor18(1, 102)),
+                GridWithId(5, "Pod", "10", Armor18(0, 201, "<ConnectedEntityId>101</ConnectedEntityId>"))));
+            var beta = BlueprintIndex.Parse(WriteBp(Path.Combine(Tmp, "v18-carry", "Beta"),
+                GridWithId(2, "Beta", "0", Armor18(0, 301), Armor18(1, 302)),
+                GridWithId(5, "Pod", "10", Armor18(0, 401, "<ConnectedEntityId>301</ConnectedEntityId>"))));
+            var carried = RootFamilies.Build(new[] { alpha, beta });
+            Eq("v18 a shared docked grid is only a note", true, carried.Primary.All(r => r.IdNote == "carries the same docked grid") && carried.IdGroups.Count == 1 && !carried.IdGroups[0].SameBuild);
+
+            var local = Path.Combine(Tmp, "v18-reuse", "local");
+            WriteBp(Path.Combine(local, "Ships", "One"), Grid("One", "0", Armor18(0, 1)));
+            var cache = Path.Combine(Tmp, "v18-reuse", "bpindex.json");
+            var idx = new BlueprintIndex(cache, local);
+            var first = idx.Refresh();
+            Eq("v18 the first scan reads the core ids", true, first.Reparsed == 1 && idx.Entries[0].CoreIdsV == CoreGrids.Version && idx.Entries[0].CoreGridIds != null);
+            idx.Entries[0].CoreIdsV = 0;
+            idx.Save();
+            var again = BlueprintIndex.LoadCache(cache, local).Refresh();
+            Eq("v18 a cached entry without core ids is read again", 1, again.Reparsed);
+            var third = BlueprintIndex.LoadCache(cache, local).Refresh();
+            Eq("v18 a current cache is reused", true, third.Reused == 1 && third.Reparsed == 0);
         }
     }
 }
