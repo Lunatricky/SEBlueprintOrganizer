@@ -67,11 +67,15 @@ namespace SEBlueprintOrganizer.Core
             return false;
         }
 
-        /// <summary>Do two stems describe the same thing? Equal, one inside the other, or the same distinctive first word ("nighthawk dmd" / "nighthawk moc").</summary>
+        /// <summary>
+        /// Do two stems describe the same thing? Equal, one inside the other, or the same distinctive first word ("nighthawk dmd" / "nighthawk moc"). v17 F: never
+        /// when one has a Family rules word that splits the other does not have ("nighthawk escort" is not "nighthawk").
+        /// </summary>
         public static bool StemsMatch(string a, string b)
         {
             if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return false;
             if (a == b) return true;
+            if (FamilyRules.Current != null && FamilyRules.Current.SplitApart(a, b)) return false;   // v17 F: a word that splits (Escort, Mini, ...) keeps them apart, as in Suggested families
             var ta = a.Split(' '); var tb = b.Split(' ');
             var s = ta.Length <= tb.Length ? ta : tb; var l = ta.Length <= tb.Length ? tb : ta;
             if (string.Join("", s).Length >= 4 && Contiguous(s, l) && !(s.Length == 1 && Generic.Contains(s[0]))) return true;

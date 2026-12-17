@@ -238,7 +238,8 @@ namespace SEBlueprintOrganizer
                 if (d.ShowDialog(this) != DialogResult.OK || d.Rules == null) return;
                 d.Rules.SaveTo(S); SaveSettingsQuiet();
                 FamilyRules.Current = d.Rules;
-                SetStatus("Family rules saved (" + Plural.N(d.Rules.Ignore.Count, "word") + " ignored, " + Plural.N(d.Rules.Split.Count, "word") + " that split, " + Plural.N(d.Rules.KeepTogether.Count, "pair") + " kept together). Families are not changed; Suggested families uses the new lists.");
+                Reload();   // v17 F: Possible copies follow the words that split too (recomputed when the Duplicates tab is shown)
+                SetStatus("Family rules saved (" + Plural.N(d.Rules.Ignore.Count, "word") + " ignored, " + Plural.N(d.Rules.Split.Count, "word") + " that split, " + Plural.N(d.Rules.KeepTogether.Count, "pair") + " kept together). Families are not changed; Suggested families and Possible copies use the new lists.");
             }
         }
 

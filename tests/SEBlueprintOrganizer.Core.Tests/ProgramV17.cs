@@ -192,6 +192,25 @@ namespace SEBlueprintOrganizer.Core.Tests
             Eq("v17 E: (1) and #1 count as numbers", "1 to 3", FamilyProposals.NumberedSeries(new[] { Bp17("Ships/Tug (1)", 1), Bp17("Ships/Tug (2)", 2), Bp17("Ships/Tug #3", 3) }).Substring(17, 6));
         }
 
+        /// <summary>v17 commit F: Possible copies follow the Family rules' words that split ("Nighthawk Escort" is not a copy of "Nighthawk").</summary>
+        static void PossibleCopiesSplitTests()
+        {
+            var keep = FamilyRules.Current;
+            try
+            {
+                FamilyRules.Current = FamilyRules.Defaults();
+                Eq("v17 F: one name inside the other, but a word that splits: not related", false, FamilySuggest.StemsMatch("nighthawk", "nighthawk escort"));
+                Eq("v17 F: Carrier Escort is not Carrier", false, FamilySuggest.StemsMatch(FamilySuggest.Stem("Carrier Escort"), FamilySuggest.Stem("Carrier")));
+                Eq("v17 F: the same first word, but one is a Mini: not related", false, FamilySuggest.StemsMatch("nighthawk dmd", "nighthawk mini"));
+                Eq("v17 F: both with the same word that splits: related", true, FamilySuggest.StemsMatch("nighthawk escort", "nighthawk escort mk"));
+                Eq("v17 F: no word that splits: still related as before (the same first word)", true, FamilySuggest.StemsMatch("nighthawk dmd", "nighthawk moc"));
+                Eq("v17 F: one name inside the other, no word that splits: still related", true, FamilySuggest.StemsMatch("nighthawk", "nighthawk dmd"));
+                FamilyRules.Current = new FamilyRules(new string[0], new string[0], new string[0]);
+                Eq("v17 F: with no words that split, Nighthawk Escort is related again", true, FamilySuggest.StemsMatch("nighthawk", "nighthawk escort"));
+            }
+            finally { FamilyRules.Current = keep; }
+        }
+
         /// <summary>v17 commit C: the Family rules lists (ignore, split, kept together), parsing, defaults and the preview.</summary>
         static void FamilyRulesTests()
         {

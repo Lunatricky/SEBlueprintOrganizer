@@ -785,6 +785,8 @@ $sjo | Add-Member -NotePropertyName FamilySplitWords -NotePropertyValue @() -For
 $r = Run @('family', 'propose', '--name', 'sloop'); $r2 = Run @('family', 'rules')
 Check "v17 C with no words that split, the pair is kept together (Sloop Escort joins Sloop); families untouched" ($r.Out -match 'new family "Sloop"\s+3 blueprints' -and $r2.Out -notmatch 'refused' -and $r2.Out -notmatch 'Words that split:.*\(defaults\)' -and -not (Test-Path "$f17\Sloop Escort\bpo-notes.json")) ($r.Out + $r2.Out)
 Set-Content $sj $sjBefore -NoNewline -Encoding UTF8
+$fsF = Get-Content (Join-Path $PSScriptRoot '..\src\SEBlueprintOrganizer.Core\Organizer\FamilySuggest.cs') -Raw
+Check "v17 F: Possible copies follow the Family rules words that split (StemsMatch; unit-tested)" ($fsF -match 'FamilyRules\.Current\.SplitApart\(a, b\)\) return false') ''
 Remove-Item $f17 -Recurse -Force
 $cmF = Get-Content (Join-Path $PSScriptRoot '..\src\SEBlueprintOrganizer\CliMore.cs') -Raw
 Check "v17 D: declines are never written to settings.json any more" ($cmF -notmatch 'p\.S\.DeclineFamilySuggestions') ''

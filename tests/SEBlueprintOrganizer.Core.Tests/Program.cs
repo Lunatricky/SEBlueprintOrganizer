@@ -107,6 +107,7 @@ namespace SEBlueprintOrganizer.Core.Tests
                 new KeyValuePair<string, Action>("v17 family rules (word lists, preview)", FamilyRulesTests),
                 new KeyValuePair<string, Action>("v17 declines in the notes file", FamilyDeclineNotesTests),
                 new KeyValuePair<string, Action>("v17 roman numerals and numbered series", FamilyRomanSeriesTests),
+                new KeyValuePair<string, Action>("v17 Possible copies and words that split", PossibleCopiesSplitTests),
                 new KeyValuePair<string, Action>("v13 FamilySnapshots", FamilySnapshotTests),
                 new KeyValuePair<string, Action>("v13 FamilyMigration", FamilyMigrationTests),
             };
