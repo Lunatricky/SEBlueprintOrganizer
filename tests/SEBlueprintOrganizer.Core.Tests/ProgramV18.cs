@@ -102,7 +102,40 @@ namespace SEBlueprintOrganizer.Core.Tests
             Eq("v18 an emptied ignore list leaves SHS as a root", "shs", RootRules.Parse("SHS Warthog", RootRules.From(settings)).Root);
             var saved = new AppSettings();
             d.SaveTo(saved);
-            Eq("v18 saving the lists writes never-root and prefix, and leaves ignore words alone", true, saved.RootNeverWords.Any(w => w == "Heavy") && saved.RootPrefixTags.Any(w => w == "GAU") && saved.FamilyIgnoreWords == null);
+            Eq("v18 saving the default lists writes null, and leaves ignore words alone", true, saved.RootNeverWords == null && saved.RootPrefixTags == null && saved.FamilyIgnoreWords == null);
+        }
+
+        /// <summary>v18 G: default lists save as null. An edit is kept. An emptied list stays empty, so it does not come back as the defaults.</summary>
+        static void RootSaveTests()
+        {
+            var d = RootRules.Defaults();
+            var saved = new AppSettings();
+            d.SaveTo(saved);
+            Eq("v18 a default save writes null never-root and prefix lists", true, saved.RootNeverWords == null && saved.RootPrefixTags == null);
+            var back = RootRules.From(saved);
+            Eq("v18 a null list loads as the defaults", true, back.IsNever("Vanilla") && back.IsNever("Heavy") && back.IsPrefix("GAU") && back.IsPrefix("UEA"));
+
+            var shuffled = new RootRules(RootRules.DefaultIgnore, RootRules.DefaultNever.Reverse().Select(w => w.ToUpperInvariant()), new[] { "uea", "GAU" });
+            var shuffledSaved = new AppSettings();
+            shuffled.SaveTo(shuffledSaved);
+            Eq("v18 the same words in another order and case still save as null", true, shuffledSaved.RootNeverWords == null && shuffledSaved.RootPrefixTags == null);
+
+            var editedNever = RootRules.DefaultNever.Where(w => w != "Heavy").Concat(new[] { "Widget" });
+            var edited = new RootRules(RootRules.DefaultIgnore, editedNever, RootRules.DefaultPrefix);
+            var editedSaved = new AppSettings();
+            edited.SaveTo(editedSaved);
+            Eq("v18 an edited never-root list is kept", true, editedSaved.RootNeverWords != null && editedSaved.RootNeverWords.Any(w => w == "Widget") && !editedSaved.RootNeverWords.Any(w => string.Equals(w, "Heavy", System.StringComparison.OrdinalIgnoreCase)) && editedSaved.RootPrefixTags == null);
+            var editedBack = RootRules.From(editedSaved);
+            Eq("v18 the edit round-trips", true, editedBack.IsNever("Widget") && !editedBack.IsNever("Heavy") && editedBack.IsNever("Vanilla") && editedBack.IsPrefix("GAU"));
+
+            var emptied = new RootRules(RootRules.DefaultIgnore, new string[0], new string[0]);
+            var emptiedSaved = new AppSettings();
+            emptied.SaveTo(emptiedSaved);
+            Eq("v18 an emptied list stays empty, not null", true, emptiedSaved.RootNeverWords != null && emptiedSaved.RootNeverWords.Count == 0 && emptiedSaved.RootPrefixTags != null && emptiedSaved.RootPrefixTags.Count == 0);
+            var emptiedBack = RootRules.From(emptiedSaved);
+            Eq("v18 an emptied never-root list lets Mini be the root", "mini", RootRules.Parse("Mini Rover", emptiedBack).Root);
+            var gau = RootFamilies.Build(new[] { Bp18("GAU Turret", 1), Bp18("GAU Turret 2", 2) }, emptiedBack);
+            Eq("v18 an emptied prefix list does not expand GAU", true, gau.ByRoot("gau") != null && gau.ByRoot("gau").Count == 2 && gau.ByRoot("gau turret") == null);
         }
 
         /// <summary>v18 E: Vanilla is a default never-root word, so it stays a variant. It is not ignored.</summary>

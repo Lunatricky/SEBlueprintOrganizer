@@ -50,10 +50,24 @@ namespace SEBlueprintOrganizer.Core
             return new RootRules(s.FamilyIgnoreWords ?? DefaultIgnore.ToList(), s.RootNeverWords ?? DefaultNever.ToList(), s.RootPrefixTags ?? DefaultPrefix.ToList());
         }
 
+        /// <summary>
+        /// A list that matches its default (any order, any case) is written as null, so a later default still reaches the player.
+        /// An emptied list stays empty. Ignore words belong to the v17 Family rules and are not written here.
+        /// </summary>
         public void SaveTo(AppSettings s)
         {
-            s.RootNeverWords = Never.ToList();
-            s.RootPrefixTags = Prefix.ToList();
+            s.RootNeverWords = SameWords(Never, DefaultNever) ? null : Never.ToList();
+            s.RootPrefixTags = SameWords(Prefix, DefaultPrefix) ? null : Prefix.ToList();
+        }
+
+        /// <summary>True when the list is the default. An empty list is not the default.</summary>
+        static bool SameWords(List<string> list, string[] defaults)
+        {
+            var a = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (list != null) foreach (var w in list) { var n = Word(w); if (n.Length > 0) a.Add(n); }
+            var b = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (defaults != null) foreach (var w in defaults) { var n = Word(w); if (n.Length > 0) b.Add(n); }
+            return a.SetEquals(b);
         }
 
         static List<string> Distinct(IEnumerable<string> list)
