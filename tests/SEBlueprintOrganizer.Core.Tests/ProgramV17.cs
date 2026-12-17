@@ -189,6 +189,10 @@ namespace SEBlueprintOrganizer.Core.Tests
             Eq("v17 E: a pair of numbers (Frigate, Frigate 2, Frigate v3) is not a series", true, two.Selected && two.Warning == null);
             var dated = FamilyProposals.Build(new[] { Bp17("Ships/Base 2024-05-01", 1), Bp17("Ships/Base 2024-06-01", 2), Bp17("Ships/Base 2024-07-02", 3) }, null, e => false).Single();
             Eq("v17 E: dated saves are not a numbered series", true, dated.Selected);
+            var bed = new List<BpEntry> { Bp17("Ships/Ship bed base", 1), Bp17("Ships/Ship bed base_3_1", 2) };
+            for (int i = 1; i <= 8; i++) bed.Add(Bp17("Ships/Ship bed base_" + i, 10 + i));
+            Eq("v17 E2: a series with a few unnumbered members (Ship bed base, _1 .. _8, _3_1) is one", true, FamilyProposals.NumberedSeries(bed) != null);
+            Eq("v17 E2: half numbered is not", null, FamilyProposals.NumberedSeries(new[] { Bp17("Ships/Tug", 1), Bp17("Ships/Tug old", 2), Bp17("Ships/Tug fixed", 3), Bp17("Ships/Tug_1", 4), Bp17("Ships/Tug_2", 5), Bp17("Ships/Tug_3", 6) }));
             Eq("v17 E: (1) and #1 count as numbers", "1 to 3", FamilyProposals.NumberedSeries(new[] { Bp17("Ships/Tug (1)", 1), Bp17("Ships/Tug (2)", 2), Bp17("Ships/Tug #3", 3) }).Substring(17, 6));
         }
 

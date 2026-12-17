@@ -207,14 +207,16 @@ namespace SEBlueprintOrganizer.Core
         }
 
         /// <summary>v17 E: a name ending in a plain number: "_3", " 3", "-3", "(3)", "#3" (not "v3", "F35" or the end of a date).</summary>
-        static readonly Regex SeriesNumber = new Regex(@"(?<!\d)(?:[\s_\-]+|\s*\(|\s*#\s?)(\d+)\)?$", RegexOptions.Compiled);
+        static readonly Regex SeriesNumber = new Regex(@"(?:[\s_\-]+|\s*\(|\s*#\s?)(\d+)\)?$", RegexOptions.Compiled);
+        static readonly Regex DateEnd = new Regex(@"\d{1,4}[-.]\d{1,2}([-.]\d{1,4})?$", RegexOptions.Compiled);
 
         /// <summary>v17 E: the fewest numbered members that make a numbered series.</summary>
         public const int SeriesMin = 3;
 
         /// <summary>
         /// v17 E: the note for a numbered series (Grendel_1 .. Grendel_13: at least <see cref="SeriesMin"/> members end in a plain number, and at most one
-        /// does not), which is suggested but starts unselected because the members may be copies to kill; null when the members are not one.
+        /// in four, or one, does not: Ship bed base, _1 .. _24 and _3_1), which is suggested but starts unselected because the members may be copies to kill;
+        /// null when the members are not one.
         /// </summary>
         public static string NumberedSeries(IList<BpEntry> members)
         {
@@ -222,11 +224,13 @@ namespace SEBlueprintOrganizer.Core
             var nums = new List<long>();
             foreach (var e in members)
             {
-                var m = SeriesNumber.Match((e.Name ?? "").Trim());
+                var name = (e.Name ?? "").Trim();
+                if (DateEnd.IsMatch(name)) continue;   // a dated save, not a number
+                var m = SeriesNumber.Match(name);
                 long n;
                 if (m.Success && long.TryParse(m.Groups[1].Value, out n)) nums.Add(n);
             }
-            if (nums.Count < SeriesMin || nums.Count < members.Count - 1) return null;
+            if (nums.Count < SeriesMin || members.Count - nums.Count > Math.Max(1, members.Count / 4)) return null;
             return "numbered series (" + nums.Min() + " to " + nums.Max() + "): may be copies; check before you select it";
         }
 
