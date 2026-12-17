@@ -740,6 +740,34 @@ if (Test-Path $srcDir) {
   $noOwner = @(Get-ChildItem $srcV16 -Recurse -Filter *.cs | Select-String -Pattern '\.ShowDialog\(\s*\)')
   Check "v16 popups: every ShowDialog passes its owner" ($noOwner.Count -eq 0) (($noOwner | ForEach-Object { $_.Filename + ':' + $_.LineNumber }) -join ', ')
 
+# ---- v17: Suggested families (read-only CLI), the one-click family, declined blueprints ----
+# fixtures: copies of a sandbox blueprint under Fam17 (removed again at the end; no snapshot is taken, so later counts stay the same)
+$f17 = "$local\Fam17"
+New-Item -ItemType Directory $f17 -Force | Out-Null
+foreach ($n in 'Corvette', 'corvette_2', 'Corvette Escort', 'Frigate', 'Frigate 2') { Copy-Item "$local\Ships\Bushy v2test" "$f17\$n" -Recurse; Remove-Item "$f17\$n\bpo-notes.json" -ErrorAction SilentlyContinue }
+$r = Run @('family', 'propose', '--name', 'corvette')
+Check "v17 family propose: Corvette and corvette_2 are one suggested family, Corvette Escort is not in it; read only" ($r.Code -eq 0 -and $r.Out -match 'new family "Corvette"\s+2 blueprints' -and $r.Out -notmatch 'Corvette Escort' -and $r.Out -match 'Read only: nothing was created' -and -not (Test-Path "$f17\Corvette\bpo-notes.json")) $r.Out
+Set-Content "$f17\Corvette\bpo-notes.json" '{ "userFamily": "Corvette line" }' -Encoding UTF8
+$r = Run @('family', 'candidates', 'Fam17/corvette_2')
+Check "v17 one-click: corvette_2 matches exactly one family (Corvette line)" ($r.Code -eq 0 -and $r.Out -match 'One-click: Add to Corvette line') $r.Out
+$r = Run @('family', 'propose', '--name', 'corvette')
+Check "v17 family propose: corvette_2 is offered for the existing family; the member itself is never suggested" ($r.Code -eq 0 -and $r.Out -match 'add to family "Corvette line"\s+1 blueprint' -and $r.Out -notmatch 'Fam17/Corvette\s') $r.Out
+Set-Content "$f17\Frigate\bpo-notes.json" '{ "userFamily": "Corvette line" }' -Encoding UTF8
+$r = Run @('family', 'candidates', 'Fam17/Frigate 2')
+Check "v17 one-click: a name that matches one family through a member (Frigate) still gets it" ($r.Code -eq 0 -and $r.Out -match 'One-click: Add to Corvette line') $r.Out
+$sj = "$sb\app\data\settings.json"; $sjBefore = Get-Content $sj -Raw
+$sjo = $sjBefore | ConvertFrom-Json; $sjo | Add-Member -NotePropertyName FamilySuggestDeclined -NotePropertyValue @('fam17/corvette_2') -Force
+($sjo | ConvertTo-Json -Depth 8) | Set-Content $sj -Encoding UTF8
+$r = Run @('family', 'propose', '--name', 'corvette')
+$r2 = Run @('family', 'candidates', 'Fam17/corvette_2')
+Check "v17 declined (left unselected or taken out of a family): never suggested again, no one-click either" ($r.Code -eq 0 -and $r.Out -notmatch 'corvette_2' -and $r.Out -match '1 declined' -and $r2.Out -match 'No one-click') ($r.Out + $r2.Out)
+Set-Content $sj $sjBefore -NoNewline -Encoding UTF8
+Remove-Item $f17 -Recurse -Force
+$cmF = Get-Content (Join-Path $PSScriptRoot '..\src\SEBlueprintOrganizer\CliMore.cs') -Raw
+Check "v17 family remove: the blueprint is remembered as declined (settings.json)" ($cmF -match 'sub == "remove" && changed\.Count > 0 && p\.S\.DeclineFamilySuggestions') ''
+$ofF = Get-Content (Join-Path $PSScriptRoot '..\src\SEBlueprintOrganizer\Organizer\OrganizerForm.cs') -Raw
+Check "v17 Suggested families opens on its own once after the first scan, never in test runs" ($ofF -match '!S\.FamilySuggestShown && st\.Total > 0 && !Program\.NoActivate && Environment\.GetEnvironmentVariable\("BPO_NO_PROMPT"\) != "1"') ''
+
 # ---- v12e: manual families (merge / unmerge) and Possible family suggestions ----
 $fmNotes = "$local\Ships\Bushy v2test\bpo-notes.json"
 $r = Run @('family', 'merge', 'Ships/Bushy v2test', '--into', 'Zed Hand Family', '--dry-run')

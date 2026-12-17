@@ -22,7 +22,7 @@ namespace SEBlueprintOrganizer
         // ---------- the picker dialog (built here so the dialog audit can check it) ----------
 
         /// <summary>Pick an existing name or type a new one. OK / Cancel (Esc / ✕ = Cancel). The chosen name is in Tag.</summary>
-        internal static Form MergeDialog(string title, string prompt, IList<string> families, string suggested, string okText = "Merge", string fieldLabel = "Family (pick one or type a new name):")
+        internal static Form MergeDialog(string title, string prompt, IList<string> families, string suggested, string okText = "Merge", string fieldLabel = "Family (pick one or type a new name):", string newFamilyName = null, int newFamilyAt = 0)
         {
             var d = new QuietForm { Name = "MergeDialog" };   // v15: one remembered size for Merge / Add to family / Mark as copies of
             Theme.Dialog(d);
@@ -32,6 +32,7 @@ namespace SEBlueprintOrganizer
             var cb = new ComboBox { Left = 14, Top = 104, Width = 490, DropDownStyle = ComboBoxStyle.DropDown, BackColor = Theme.Panel, ForeColor = Theme.Txt, FlatStyle = FlatStyle.Flat, MaxDropDownItems = 14 };
             cb.AccessibleName = "Family";
             cb.Items.AddRange(families.Cast<object>().ToArray());
+            if (newFamilyName != null) cb.Items.Insert(Math.Max(0, Math.Min(newFamilyAt, cb.Items.Count)), UserFamilies.NewFamily);   // v17: after the matching families
             cb.AutoCompleteMode = AutoCompleteMode.SuggestAppend; cb.AutoCompleteSource = AutoCompleteSource.ListItems;
             cb.Text = suggested ?? "";
             d.Controls.Add(cb);
@@ -43,7 +44,13 @@ namespace SEBlueprintOrganizer
             d.AcceptButton = ok; d.CancelButton = cancel;
             d.Tag = (suggested ?? "").Trim();
             ok.Enabled = ((string)d.Tag).Length > 0;
-            cb.TextChanged += (o, e) => { d.Tag = cb.Text.Trim(); ok.Enabled = ((string)d.Tag).Length > 0; };
+            cb.TextChanged += (o, e) => { var t = cb.Text.Trim(); d.Tag = t == UserFamilies.NewFamily ? "" : t; ok.Enabled = ((string)d.Tag).Length > 0; };
+            if (newFamilyName != null)
+                cb.SelectionChangeCommitted += (o, e) =>
+                {
+                    if (!Equals(cb.SelectedItem, UserFamilies.NewFamily)) return;
+                    d.BeginInvoke(new Action(() => { cb.Text = newFamilyName; cb.SelectAll(); }));   // v17: "New family…" puts a name to start from in the box
+                };
             return d;
         }
 
@@ -102,9 +109,13 @@ namespace SEBlueprintOrganizer
             }
             if (ask.Count > 0)
             {
-                var names = UserFamilyNames();
+                var ufs = UserFamilies.Build(Entries);
+                var names = FamilyProposals.PickerOrder(ask, ufs);   // v17: the families the names match first, then the rest A-Z
+                var nm = FamilyProposals.MatchingCount(ask, ufs);
+                var newName = FamilyProposals.Clean(ask[0].Name);
                 var prompt = "Add " + Plural.N(ask.Count, "blueprint") + " to one family: related but different builds you want to keep. Members are never offered as near or possible copies again (exact copies and _1 / (2) copies still are). Saved in each notes file, a snapshot is taken first; Remove from family undoes it.";
-                using (var d = MergeDialog("Add to family", prompt, names, suggested ?? names.FirstOrDefault() ?? (ask.Count > 0 ? FamilySuggest.Stem(ask[0].Name) : ""), "Add to family"))
+                prompt += nm == 0 ? " No family matches the name: pick New family… or type a name." : nm == 1 ? " The family the name matches is listed first." : " The " + nm + " families the names match are listed first.";
+                using (var d = MergeDialog("Add to family", prompt, names, suggested ?? (nm > 0 ? names[0] : newName), "Add to family", "Family (pick one or type a new name):", newName, nm))
                 {
                     if (d.ShowDialog(this) != DialogResult.OK) return;
                     var fam = (string)d.Tag;
@@ -126,12 +137,89 @@ namespace SEBlueprintOrganizer
             });
         }
 
+        // ---------- v17: suggested families and the one-click Add to <Family> ----------
+
+        void SaveSettingsQuiet() { try { S.Save(); } catch (Exception ex) { Log.Warn("Could not save settings.json: " + ex.Message); } }
+
+        HashSet<string> DeclinedSet() { return new HashSet<string>(S.FamilySuggestDeclined ?? new List<string>(), StringComparer.OrdinalIgnoreCase); }
+
+        /// <summary>
+        /// v17: works out the suggestions off the UI thread and opens Suggested families. Create selected adds each selected suggestion's selected blueprints
+        /// to its family (each notes file snapshotted first) and remembers what was left unselected. <paramref name="auto"/>: the one automatic opening after
+        /// the first scan (only when there is something to suggest).
+        /// </summary>
+        internal void ShowSuggestedFamilies(bool auto = false)
+        {
+            if (Idx == null) return;
+            var ents = Entries.ToList();
+            var declined = (S.FamilySuggestDeclined ?? new List<string>()).ToList();
+            if (auto) { S.FamilySuggestShown = true; SaveSettingsQuiet(); }
+            Bg("Finding suggested families", () => FamilyProposals.Build(ents, declined), props =>
+            {
+                if (auto && props.Count == 0) return;
+                BeginInvoke(new Action(() =>
+                {
+                    if (IsDisposed) return;
+                    using (var d = new SuggestedFamiliesDialog(props))
+                    {
+                        if (d.ShowDialog(this) != DialogResult.OK) return;
+                        CreateSuggestedFamilies(d.Proposals);
+                    }
+                }));
+            });
+        }
+
+        void CreateSuggestedFamilies(List<ProposedFamily> shown)
+        {
+            var plan = FamilyProposals.Plan(shown);
+            var declined = S.DeclineFamilySuggestions(FamilyProposals.Declines(shown));
+            if (declined > 0) SaveSettingsQuiet();
+            if (plan.Count == 0) { SetStatus("No family created" + (declined > 0 ? "; " + Plural.N(declined, "blueprint") + " not suggested again" : "")); return; }
+            var n = plan.Sum(kv => kv.Value.Count);
+            Bg("Creating " + Plural.N(plan.Count, "family", "families") + " (" + Plural.N(n, "blueprint") + ")", () =>
+            {
+                var changed = new List<string>();
+                foreach (var kv in plan) changed.AddRange(P.AddToFamily(Idx, kv.Value, kv.Key));
+                return changed;
+            }, changed =>
+            {
+                Idx.UpdateSidecars(); Reload();
+                SetStatus(Plural.N(changed.Count, "blueprint") + " put in " + Plural.N(plan.Count, "family", "families") + " (" + string.Join(", ", plan.Select(kv => kv.Key)) + ")" +
+                          (declined > 0 ? "; " + Plural.N(declined, "blueprint") + " not suggested again" : ""));
+            });
+        }
+
+        /// <summary>v17: the family all the blueprints' names match (exactly one existing family each, the same one); null otherwise (then Add to family… is the way).</summary>
+        internal UserFamily OneClickFamily(List<BpEntry> list)
+        {
+            if (list == null || list.Count == 0) return null;
+            return FamilyProposals.OneClickAll(list, UserFamilies.Build(Entries), DeclinedSet());
+        }
+
+        /// <summary>v17: the one-click "Add to &lt;Family&gt;": straight into that family, no dialog (each notes file snapshotted first).</summary>
+        internal void AddToFamilyDirect(List<BpEntry> list, string family)
+        {
+            list = list.Where(e => e != null).GroupBy(e => e.Path, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList();
+            if (list.Count == 0 || string.IsNullOrWhiteSpace(family)) return;
+            var dirs = list.Select(e => e.Path).ToList();
+            Bg("Adding " + Plural.N(list.Count, "blueprint") + " to " + family, () => P.AddToFamily(Idx, dirs, family), changed =>
+            {
+                foreach (var e in list) { _dupTicked.Remove(e.Path); _rowChoice.Remove(e.Path); }
+                Idx.UpdateSidecars(); Reload();
+                SetStatus(changed.Count == 0 ? "Nothing to change: already in " + family : "Added " + Plural.N(changed.Count, "blueprint") + " to " + family);
+            });
+        }
+
         internal void RemoveFromFamilyUi(List<BpEntry> list)
         {
             list = list.Where(e => e != null && e.UserFamily != null).ToList();
             if (list.Count == 0) { SetStatus("None of the selected blueprints is in a family."); return; }
             Bg("Removing " + Plural.N(list.Count, "blueprint") + " from its family", () => P.RemoveFromFamily(Idx, list.Select(e => e.Path)),
-                changed => { Idx.UpdateSidecars(); Reload(); SetStatus(Plural.N(changed.Count, "blueprint") + " taken out of its family"); });
+                changed =>
+                {
+                    if (S.DeclineFamilySuggestions(list.Select(FamilyProposals.DeclineKey)) > 0) SaveSettingsQuiet();   // v17: never suggested for a family again
+                    Idx.UpdateSidecars(); Reload(); SetStatus(Plural.N(changed.Count, "blueprint") + " taken out of its family (not suggested for a family again)");
+                });
         }
 
         /// <summary>"Keep separate" on one Possible copies row: only that row leaves the group (saved in its notes file).</summary>

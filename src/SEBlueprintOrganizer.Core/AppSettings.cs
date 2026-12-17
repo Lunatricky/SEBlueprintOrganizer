@@ -49,6 +49,10 @@ namespace SEBlueprintOrganizer.Core
         [DataMember(Order = 22, EmitDefaultValue = false)] public List<string> HiddenWorkshop;
         /// <summary>v15: remembered dialog sizes, maximized state and splitter positions per dialog type (a UI preference; see UiRules).</summary>
         [DataMember(Order = 23, EmitDefaultValue = false)] public List<DialogPlace> DialogPlaces;
+        /// <summary>v17: Suggested families has opened on its own once, after the first scan (the Duplicates tab button and Tools reopen it any time).</summary>
+        [DataMember(Order = 24, EmitDefaultValue = false)] public bool FamilySuggestShown;
+        /// <summary>v17: blueprints (folder below Blueprints\local, lower case) that are never suggested for a family again: left unselected in Suggested families, or taken out of a family.</summary>
+        [DataMember(Order = 25, EmitDefaultValue = false)] public List<string> FamilySuggestDeclined;
 
         public string HistoryRoot
         {
@@ -114,6 +118,21 @@ namespace SEBlueprintOrganizer.Core
         }
 
         public static string Expand(string p) { return string.IsNullOrEmpty(p) ? p : Environment.ExpandEnvironmentVariables(p); }
+
+        /// <summary>v17: remembers blueprints that are never suggested for a family again (see FamilyProposals.DeclineKey); returns how many were new.</summary>
+        public int DeclineFamilySuggestions(IEnumerable<string> keys)
+        {
+            if (FamilySuggestDeclined == null) FamilySuggestDeclined = new List<string>();
+            var n = 0;
+            foreach (var k in keys ?? new string[0])
+            {
+                if (string.IsNullOrWhiteSpace(k)) continue;
+                var key = k.Replace('\\', '/').Trim('/').ToLowerInvariant();
+                if (FamilySuggestDeclined.Any(x => string.Equals(x, key, StringComparison.OrdinalIgnoreCase))) continue;
+                FamilySuggestDeclined.Add(key); n++;
+            }
+            return n;
+        }
 
         public bool IsWorkshopHidden(string id) { return HiddenWorkshop != null && HiddenWorkshop.Any(x => string.Equals(x, id, StringComparison.OrdinalIgnoreCase)); }
 

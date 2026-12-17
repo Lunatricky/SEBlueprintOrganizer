@@ -204,6 +204,9 @@ namespace SEBlueprintOrganizer
             if (st.Total == 0) ShowBanner("No blueprints found under " + P.BlueprintsDir + " (a blueprint is a folder with a bp.sbc).", Theme.Warn, -1, true);
             else if (st.Errors > 0) ShowBanner(Plural.N(st.Errors, "blueprint") + " could not be read; they are listed with ERROR in the Status column.  " + st, Theme.Warn, -1, false);
             else _banner.Visible = false;
+            // v17: Suggested families opens on its own once, after the first scan (never in test runs: they must not wait on a dialog)
+            if (!S.FamilySuggestShown && st.Total > 0 && !Program.NoActivate && Environment.GetEnvironmentVariable("BPO_NO_PROMPT") != "1")
+                BeginInvoke(new Action(() => ShowSuggestedFamilies(true)));
         }
 
         void LoadFailed(Exception ex)
@@ -275,6 +278,7 @@ namespace SEBlueprintOrganizer
                 showHidden.Enabled = n > 0;
             };
             tools.DropDownItems.Add(showHidden);
+            tools.DropDownItems.Add(Item("Suggested families…", () => ShowSuggestedFamilies(false)));   // v17
             tools.DropDownItems.Add(Item("Open settings.json", () => { try { Process.Start("notepad.exe", "\"" + Program.SettingsPath + "\""); } catch (Exception ex) { Error(ex); } }));
             tools.DropDownItems.Add(Item("Open log (bpo.log)", () => { try { Process.Start("notepad.exe", "\"" + AppPaths.LogPath + "\""); } catch (Exception ex) { Error(ex); } }));
             var help = new ToolStripMenuItem("Help") { ForeColor = Theme.Txt };

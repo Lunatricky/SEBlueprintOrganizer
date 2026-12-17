@@ -30,7 +30,8 @@ Families (versions of the same blueprint; from the notes file, else names: Ship_
 v13 user-made FAMILIES (related but different builds; members are never offered as near / possible copies; exact and _1 / (2) copies still are):
   bpo family add <blueprint> [<blueprint>...] --to <family> [--dry-run]     add to a family (notes file userFamily; a snapshot first)
   bpo family remove <blueprint> [<blueprint>...] [--dry-run]                take out of its family
-  bpo family candidates <blueprint>     the families it could join, best first (best-matching member; then more builds, then newest)
+  bpo family candidates <blueprint>     the families it could join, best first (best-matching member; then more builds, then newest), and its one-click family
+  bpo family propose [--name TEXT]      Suggested families (read only): blueprints in no family that share a name, as families to create
   bpo family migrate [--as-family B[,B]] [--as-copies B[,B]] [--bin] [--apply]
                                    without --apply: a read-only dry run (copies groups, Select all counts, the manual merges with a
                                    recommendation, Created date changes, the recycle bin). --apply writes only the named choices
@@ -312,9 +313,32 @@ Recipes (recipe.json next to a project's blueprint-organizer.json):
                         if (a.Has("--dry-run")) { Console.WriteLine("PREVIEW: nothing written."); return 0; }
                         WireHistory(p.History, idx);
                         var changed = sub == "add" ? p.AddToFamily(idx, dirs, to) : p.RemoveFromFamily(idx, dirs);
+                        if (sub == "remove" && changed.Count > 0 && p.S.DeclineFamilySuggestions(dirs.Select(d => FamilyProposals.DeclineKey(idx.Find(d)))) > 0)
+                        { try { p.S.Save(); } catch (Exception ex) { Log.Warn("Could not save settings.json: " + ex.Message); } }   // v17: never suggested for a family again
                         idx.UpdateSidecars();
                         foreach (var c in changed) Console.WriteLine("  " + c);
                         Console.WriteLine(changed.Count == 0 ? "Nothing to change." : Plural.N(changed.Count, "blueprint") + " changed (each snapshotted first).");
+                        return 0;
+                    }
+                case "propose":
+                    {
+                        // v17: read only: the Suggested families the window would show (Create selected in the window is what creates them)
+                        var q = a.Get("--name");
+                        var props = FamilyProposals.Build(idx.Entries, p.S.FamilySuggestDeclined)
+                            .Where(x => q == null || x.Name.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0 || x.Members.Any(m => m.E.Name.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0)).ToList();
+                        int k = 0;
+                        foreach (var x in props)
+                        {
+                            k++;
+                            Console.WriteLine("#" + k + "  " + (x.Existing != null ? "add to family \"" + x.Existing + "\"" : "new family \"" + x.Name + "\"") + "   " + Plural.N(x.Members.Count, "blueprint") +
+                                (x.Selected ? "" : "   (starts unselected)") + (x.Warning != null ? "   ! " + x.Warning : ""));
+                            foreach (var m in x.Members)
+                                Console.WriteLine("      " + (x.Selected && m.Selected ? "[x] " : "[ ] ") + m.E.RelPath + "   " + (string.IsNullOrEmpty(m.E.GridSize) ? "?" : m.E.GridSize) + ", " + m.E.Blocks.ToString("N0") + " blocks");
+                        }
+                        var inFam = idx.Entries.Count(e => e != null && !string.IsNullOrWhiteSpace(e.UserFamily));
+                        var dec = p.S.FamilySuggestDeclined == null ? 0 : p.S.FamilySuggestDeclined.Count;
+                        Console.WriteLine(props.Count + " suggested families (" + props.Count(x => x.Existing == null) + " new, " + props.Count(x => x.Existing != null) + " for an existing family; " +
+                            Plural.N(props.Sum(x => x.Members.Count), "blueprint") + "); " + Plural.N(inFam, "blueprint") + " already in a family, " + dec + " declined. Read only: nothing was created.");
                         return 0;
                     }
                 case "candidates":
@@ -324,6 +348,12 @@ Recipes (recipe.json next to a project's blueprint-organizer.json):
                         var cands = UserFamilies.Candidates(e, UserFamilies.Build(idx.Entries));
                         Console.WriteLine(e.RelPath + (e.UserFamily != null ? "   (in family \"" + e.UserFamily + "\")" : ""));
                         foreach (var c in cands) Console.WriteLine("  " + c.Label + "   " + Plural.N(c.Family.Members.Count, "build") + ", best match " + c.BestMember.Name);
+                        {
+                            var ufs = UserFamilies.Build(idx.Entries);
+                            var one = FamilyProposals.OneClick(e, ufs, p.S.FamilySuggestDeclined);
+                            var mc = FamilyProposals.Matching(e, ufs).Count;
+                            Console.WriteLine(one != null ? "One-click: Add to " + one.Name : mc > 1 ? "The name matches " + mc + " families: no one-click; Add to family… lists them first" : "No one-click: " + (mc == 0 ? "the name matches no family" : "in a family already or not suggested again"));
+                        }
                         Console.WriteLine(cands.Count == 0 ? "No family matches (the dropdown offers New family… and Keep separate)." : Plural.N(cands.Count, "candidate family", "candidate families") + "; the first one is the dropdown default.");
                         return 0;
                     }

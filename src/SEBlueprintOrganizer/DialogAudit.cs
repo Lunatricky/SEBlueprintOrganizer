@@ -173,6 +173,17 @@ namespace SEBlueprintOrganizer
         }
 
         /// <summary>v13: the dialogs with an editable combo, built with dummy data (never shown).</summary>
+        /// <summary>v17: a small Suggested families list for the audits (never shown).</summary>
+        internal static List<ProposedFamily> SampleProposals()
+        {
+            Func<string, int, BpEntry> bp = (n, b) => new BpEntry { Name = n, Path = Path.Combine(Path.GetTempPath(), "bpo-audit-fam", n), RelPath = "Ships/" + n, GridSize = "Large", Blocks = b, SbcTicks = DateTime.UtcNow.Ticks - b };
+            return new List<ProposedFamily>
+            {
+                new ProposedFamily { Key = "carrier", Name = "Carrier", Members = new List<ProposedMember> { new ProposedMember { E = bp("Carrier", 900) }, new ProposedMember { E = bp("carrier_2", 880) } } },
+                new ProposedFamily { Key = "warthog", Name = "Warthog line", Existing = "Warthog line", Members = new List<ProposedMember> { new ProposedMember { E = bp("Warthog 2", 400) } } },
+            };
+        }
+
         static List<KeyValuePair<string, Func<Form>>> ComboDialogs()
         {
             var names = new List<string> { "Warthog", "Warthog II" };
@@ -210,6 +221,7 @@ namespace SEBlueprintOrganizer
             cases.Add(new DialogCase { Name = "Kill confirm (ChoiceDialog, 40 names)", Make = () => (Form)Activator.CreateInstance(cd, flags, null, new object[] { "Kill", "Kill 40 blueprints?\n\n" + names, true, new[] { ChoiceDialog.Action("Kill", DialogResult.Yes) } }, null) });
             cases.Add(new DialogCase { Name = "Batch summary (BatchSummaryDialog)", Make = () => new BatchSummaryDialog("Kill", "Kill: 3 deleted", new List<string> { "a", "b" }) });
             cases.Add(new DialogCase { Name = "Add to family (MergeDialog)", Make = () => OrganizerForm.MergeDialog("Add to family", "x", new List<string> { "Warthog" }, "Warthog", "Add to family") });
+            cases.Add(new DialogCase { Name = "Suggested families (SuggestedFamiliesDialog)", Make = () => new SuggestedFamiliesDialog(SampleProposals()) });   // v17
             var bad = 0; var grids = 0; var fixedN = 0;
             Action<string> fail = m => { bad++; Console.WriteLine("FAIL  " + m); };
             Func<Control, List<Control>> tables = root => Descendants(root).Where(DialogLayout.IsWheelTarget).ToList();
@@ -387,6 +399,7 @@ namespace SEBlueprintOrganizer
                 {
                     new KeyValuePair<string, Func<Form>>("batch summary (Clear nested projections)", () => new BatchSummaryDialog("Clear nested projections", "Clear nested projections: 92 cleared", new List<string>())),
                     new KeyValuePair<string, Func<Form>>("Add to family dialog", () => OrganizerForm.MergeDialog("Add to family", "x", new List<string> { "Warthog" }, "Warthog", "Add to family")),
+                    new KeyValuePair<string, Func<Form>>("Suggested families dialog", () => new SuggestedFamiliesDialog(SampleProposals())),
                 };
                 foreach (var kv in dialogs)
                 {

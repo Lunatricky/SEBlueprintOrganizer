@@ -402,7 +402,10 @@ namespace SEBlueprintOrganizer
             var dupTimer = new Timer { Interval = 200 };
             dupTimer.Tick += (o, e) => { dupTimer.Stop(); _dupQuery = _dupSearch.Text.Trim(); RebuildDups(); };
             _dupSearch.TextChanged += (o, e) => { dupTimer.Stop(); dupTimer.Start(); };
-            bar.Controls.AddRange(new Control[] { _dupSearch, _dupDelete, selAll, _dupFamilyBtn, _dupOlderBtn, tickExact, keepAll, dupCmp, _possAll, _suggMerge, _suggDismiss });
+            var suggFams = Theme.Button("Suggested families…"); suggFams.AccessibleName = "Suggested families";   // v17
+            new ToolTip().SetToolTip(suggFams, "Blueprints that share a name and are in no family yet, as families to create. Nothing is created until you select them and click Create selected.");
+            suggFams.Click += (o, e) => ShowSuggestedFamilies(false);
+            bar.Controls.AddRange(new Control[] { _dupSearch, _dupDelete, selAll, _dupFamilyBtn, _dupOlderBtn, tickExact, keepAll, dupCmp, _possAll, _suggMerge, _suggDismiss, suggFams });
             bar.WrapContents = true;   // v12b: the filter labels may wrap to a second line; the head grows and the 12 px gap stays
             _dupFilters = new DupFilters();
             _dupFilterBar = new FilterBar(bar, () => RebuildDups(), () => _dupFilters.Clear(), flagLabel: "Selected only", getFlag: () => _dupFilters.SelectedOnly, setFlag: v => _dupFilters.SelectedOnly = v);
@@ -614,13 +617,15 @@ namespace SEBlueprintOrganizer
             var mergeFam = new ToolStripMenuItem("Mark as copies of…"); var unmergeFam = new ToolStripMenuItem("Remove from copies group");
             var addFam = new ToolStripMenuItem("Add to family…"); var remFam = new ToolStripMenuItem("Remove from family");
             var dismissSug = new ToolStripMenuItem("Dismiss suggestion");
+            var addOne = new ToolStripMenuItem("Add to family"); UserFamily oneFam = null;   // v17: one click when the names match exactly one family
+            addOne.Click += (o, e) => { if (oneFam != null) AddToFamilyDirect(DupHighlightedEntries(), oneFam.Name); };
             mergeFam.Click += (o, e) => MergeIntoFamilyUi(DupHighlightedEntries());
             unmergeFam.Click += (o, e) => UnmergeUi(DupHighlightedEntries());
             addFam.Click += (o, e) => AddToFamilyUi(DupHighlightedEntries(), true);
             remFam.Click += (o, e) => RemoveFromFamilyUi(DupHighlightedEntries());
             dismissSug.Click += (o, e) => DismissSuggestion();
             var famSep = new ToolStripSeparator();
-            m.Items.AddRange(new ToolStripItem[] { sel, clr, del, new ToolStripSeparator(), cmp, open, famSep, addFam, remFam, mergeFam, unmergeFam, dismissSug });
+            m.Items.AddRange(new ToolStripItem[] { sel, clr, del, addOne, new ToolStripSeparator(), cmp, open, famSep, addFam, remFam, mergeFam, unmergeFam, dismissSug });
             m.Opening += (o, e) =>
             {
                 var n = DupHighlighted(true).Count; var rows = _dupGrid.SelectedRows.Count;
@@ -632,6 +637,8 @@ namespace SEBlueprintOrganizer
                 var ents = DupHighlightedEntries(); var sug = CurrentSuggestion() != null;
                 var hl = ents.Count > 1 ? " (" + ents.Count + " highlighted)" : "";
                 addFam.Visible = ents.Count > 0; addFam.Text = "Add to family…" + hl;
+                oneFam = OneClickFamily(ents); addOne.Visible = oneFam != null;
+                if (oneFam != null) addOne.Text = "Add to " + oneFam.Name + hl;
                 remFam.Visible = ents.Any(x => x.UserFamily != null);
                 mergeFam.Visible = ents.Count > 0; mergeFam.Text = "Mark as copies of…" + hl;
                 unmergeFam.Visible = ents.Any(x => x.FamilyOverride != null);
