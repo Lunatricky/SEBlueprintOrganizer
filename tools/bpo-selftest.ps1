@@ -772,6 +772,10 @@ Check "v17 D family remove: the notes file remembers the decline (noFamilySugges
 foreach ($n in 'Skiff_1', 'Skiff_2', 'Skiff_3', 'Skiff II') { Copy-Item "$local\Ships\Bushy v2test" "$f17\$n" -Recurse; Remove-Item "$f17\$n\bpo-notes.json" -ErrorAction SilentlyContinue }
 $r = Run @('family', 'propose', '--name', 'skiff')
 Check "v17 E: Skiff II joins Skiff_1 .. Skiff_3; the numbered series starts unselected with a note" ($r.Code -eq 0 -and $r.Out -match 'new family "Skiff"\s+4 blueprints\s+\(starts unselected\)\s+! numbered series \(1 to 3\): may be copies' -and $r.Out -match 'Fam17/Skiff II') $r.Out
+# v17 H: a capital V or X is not a version mark (Model X stays Model X); II .. IX still are
+foreach ($n in 'Model X', 'Model', 'Model X Cargo') { Copy-Item "$local\Ships\Bushy v2test" "$f17\$n" -Recurse; Remove-Item "$f17\$n\bpo-notes.json" -ErrorAction SilentlyContinue }
+$r = Run @('family', 'propose', '--name', 'model')
+Check "v17 H: Model X and Model are not one suggested family (a trailing X is not a version mark)" ($r.Code -eq 0 -and $r.Out -notmatch 'new family "Model"' -and $r.Out -match 'Read only') $r.Out
 # v17 C: Family rules (words to ignore, words that split, names kept together) from settings.json
 foreach ($n in 'SHS Sloop', 'Sloop 2', 'Sloop Escort') { Copy-Item "$local\Ships\Bushy v2test" "$f17\$n" -Recurse; Remove-Item "$f17\$n\bpo-notes.json" -ErrorAction SilentlyContinue }
 $r = Run @('family', 'propose', '--name', 'sloop')

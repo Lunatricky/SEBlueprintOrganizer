@@ -199,7 +199,8 @@ namespace SEBlueprintOrganizer.Core.Tests
         {
             Eq("v17 E: Warthog II joins Warthog", "warthog", FamilyNames.Stem("Warthog II"));
             Eq("v17 E: III, IV, IX too", "warthog|warthog|warthog", FamilyNames.Stem("Warthog III") + "|" + FamilyNames.Stem("Warthog_IV") + "|" + FamilyNames.Stem("warthog ix"));
-            Eq("v17 E: V and X only in capitals (Rover v stays)", "warthog|rover v", FamilyNames.Stem("Warthog V") + "|" + FamilyNames.Stem("Rover v"));
+            Eq("v17 H: V and X are not version marks (Interdiffusor Block V, Model X, Rover v stay)", "interdiffusor block v|model x|rover v|warthog x", FamilyNames.Stem("Interdiffusor Block V") + "|" + FamilyNames.Stem("Model X") + "|" + FamilyNames.Stem("Rover v") + "|" + FamilyNames.Stem("Warthog_X"));
+            Eq("v17 H: II to IX still are, with a V or X before them (Gen VI, Gen XI)", "gen|gen xi", FamilyNames.Stem("Gen VI") + "|" + FamilyNames.Stem("Gen XI"));
             Eq("v17 E: with a number after it", "warthog", FamilyNames.Stem("Warthog II 2"));
             Eq("v17 E: a roman numeral that is the whole name stays", "ii|x", FamilyNames.Stem("II") + "|" + FamilyNames.Stem("X"));
             Eq("v17 E: a roman numeral inside a word or the name stays", "civic|xi wing", FamilyNames.Stem("Civic") + "|" + FamilyNames.Stem("XI Wing"));

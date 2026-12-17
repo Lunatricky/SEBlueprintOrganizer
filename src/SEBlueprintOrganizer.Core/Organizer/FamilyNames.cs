@@ -10,7 +10,7 @@ namespace SEBlueprintOrganizer.Core
 {
     /// <summary>
     /// v17 name rules for Suggested families and the one-click family. Case, extra spaces and underscores are ignored; from the END of the name these are
-    /// stripped, again and again until nothing changes: version marks (" 2", "v3", "v2.1", "Mk2", "Mk II", "II" .. "X", "(1)", "#1", " - Copy"), work words (old, new, fixed,
+    /// stripped, again and again until nothing changes: version marks (" 2", "v3", "v2.1", "Mk2", "Mk II", "II" .. "IX", "(1)", "#1", " - Copy"), work words (old, new, fixed,
     /// final, WIP, backup) and dates (2024-05-01, 2024.05, 01-05-2024, 20240501). A word in the middle, or an extra descriptive word, keeps a name apart:
     /// "Carrier Escort" and "Heavy Carrier" are not "Carrier"; "Carrier v3 fixed" and "carrier_2" are. A number glued to a word stays ("F35").
     /// </summary>
@@ -26,7 +26,7 @@ namespace SEBlueprintOrganizer.Core
             new Regex(Sep + @"\b(\d{4}[-.]\d{1,2}([-.]\d{1,2})?|\d{1,2}[-.]\d{1,2}[-.]\d{2,4}|(19|20)\d{6})$", RegexOptions.Compiled),    // dates
             new Regex(Sep + @"\bv\.?\s?\d+(\.\d+)*[a-z]?$", RegexOptions.Compiled | RegexOptions.IgnoreCase),                              // v3, v2.1, V 2
             new Regex(Sep + @"\bmk\.?\s?(\d+|[ivx]+)$", RegexOptions.Compiled | RegexOptions.IgnoreCase),                                 // Mk2, MkII, Mk 3
-            new Regex(@"[\s\-]+((?i:ii|iii|iv|vi|vii|viii|ix)|V|X)$", RegexOptions.Compiled),                                              // v17 E: II .. X after a word (V and X only in capitals)
+            new Regex(@"[\s\-]+(?i:ii|iii|iv|vi|vii|viii|ix)$", RegexOptions.Compiled),                                                       // v17 E / H: II .. IX after a word (not V or X: "Block V", "Model X")
             new Regex(@"[\s\-]+\d+(\.\d+)*$", RegexOptions.Compiled),                                                                     // " 2", "-3", " 1.5"
             new Regex(Sep + @"\b(old|new|fixed|final|wip|backup)$", RegexOptions.Compiled | RegexOptions.IgnoreCase),                     // work words
             new Regex(@"[\s\-]+$", RegexOptions.Compiled),
