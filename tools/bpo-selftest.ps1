@@ -893,10 +893,11 @@ function Write-V18One($name, $id, $block0) {
   Write-V18Bp (Join-Path $f18 $name) @(@{ Id = $id; Name = 'g'; Blocks = 1; Block0 = $block0 })
 }
 $f18 = Join-Path $local 'Fam18'
+# Part and Tail are rotor subgrids (TopBlockId on the main grid), so they are core grids. An unlinked grid would be loose and would not count as more complete.
 Write-V18Bp (Join-Path $f18 'TORCH Beluga') @(
   @{ Id = 93000001; Name = 'Beluga'; Blocks = 2; Block0 = 93100000 },
-  @{ Id = 93000002; Name = 'Part'; Blocks = 2; Block0 = 93200000 },
-  @{ Id = 93000003; Name = 'Tail'; Blocks = 2; Block0 = 93300000 }
+  @{ Id = 93000002; Name = 'Part'; Blocks = 2; Block0 = 93200000; Top = 93100000 },
+  @{ Id = 93000003; Name = 'Tail'; Blocks = 2; Block0 = 93300000; Top = 93100001 }
 ) '2020-01-01'
 Write-V18Bp (Join-Path $f18 'SHS Beluga') @(@{ Id = 93000011; Name = 'Beluga'; Blocks = 2; Block0 = 93400000 }) '2022-01-01'
 Write-V18Bp (Join-Path $f18 'MOC - Beluga_1') @(@{ Id = 93000021; Name = 'Beluga'; Blocks = 2; Block0 = 93500000 }) '2024-06-01'
@@ -948,7 +949,7 @@ Write-V18Bp (Join-Path $f18 'Rotor Beta') @(
 ) '2022-05-01'
 
 $r = Run @('family', 'plan', '--name', 'Beluga')
-Check "v18 family plan: Beluga is one family, newest and most complete both selected, the other is a possible duplicate, read only" ($r.Code -eq 0 -and $r.Out -match 'family "Beluga"\s+root beluga\s+round 1\s+3 blueprints' -and $r.Out -match '\[x\]\s+Fam18/MOC - Beluga_1\s+plain\s+keeper \(newest\)' -and $r.Out -match '\[x\]\s+Fam18/TORCH Beluga\s+plain\s+keeper \(most complete\)' -and $r.Out -match 'kept: most complete, 3 subgrids vs 1 in newest' -and $r.Out -match '\[ \] Fam18/SHS Beluga\s+plain\s+possible duplicate' -and $r.Out -match '1 family\. Read only: nothing was written' -and -not (Test-Path -LiteralPath "$f18\TORCH Beluga\bpo-notes.json")) $r.Out
+Check "v18 family plan: Beluga is one family, newest and most complete both selected, the other is a possible duplicate, read only" ($r.Code -eq 0 -and $r.Out -match 'family "Beluga"\s+root beluga\s+round 1\s+3 blueprints' -and $r.Out -match '\[x\]\s+Fam18/MOC - Beluga_1\s+plain\s+keeper \(newest\)' -and $r.Out -match '\[x\]\s+Fam18/TORCH Beluga\s+plain\s+keeper \(most complete\)' -and $r.Out -match 'kept: most complete, 2 subgrids vs 0 in newest' -and $r.Out -match '\[ \] Fam18/SHS Beluga\s+plain\s+possible duplicate' -and $r.Out -match '1 family\. Read only: nothing was written' -and -not (Test-Path -LiteralPath "$f18\TORCH Beluga\bpo-notes.json")) $r.Out
 $r = Run @('family', 'plan', '--name', 'seater', '--no-refresh')
 Check "v18 family plan: a digit-led word is not the root (2 seater cargo rover)" ($r.Code -eq 0 -and $r.Out -match 'family "2 seater cargo rover"\s+root seater' -and $r.Out -notmatch 'root 2') $r.Out
 $r = Run @('family', 'plan', '--name', 'Esprit', '--no-refresh')

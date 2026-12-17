@@ -132,8 +132,8 @@ namespace SEBlueprintOrganizer.Core.Tests
             var fb = beluga.ByRoot("beluga");
             Eq("v18 Beluga family name", "Beluga", fb.Name);
             Eq("v18 Beluga is a round-1 family", true, fb.Suggested && fb.Round == 1 && !fb.Wide);
-            Eq("v18 Beluga newest is selected", "selected | " + RootFamilies.KeeperNewest + " | newest | newest is missing subgrids (2 vs 10)", Show18(Row18(fb, "MOC - Beluga_1")));
-            Eq("v18 Beluga most complete is selected, no 80% guard", "selected | " + RootFamilies.KeeperComplete + " | kept: most complete, 10 subgrids vs 2 in newest | ", Show18(Row18(fb, "TORCH Beluga")));
+            Eq("v18 Beluga newest is selected", "selected | " + RootFamilies.KeeperNewest + " | newest | newest is missing subgrids (1 vs 9)", Show18(Row18(fb, "MOC - Beluga_1")));
+            Eq("v18 Beluga most complete is selected, no 80% guard", "selected | " + RootFamilies.KeeperComplete + " | kept: most complete, 9 subgrids vs 1 in newest | ", Show18(Row18(fb, "TORCH Beluga")));
             Eq("v18 Beluga the other copy is a possible duplicate, not for deletion", "unselected | " + RootFamilies.PossibleDuplicate + " | possible duplicate of TORCH Beluga / MOC - Beluga_1 | ", Show18(Row18(fb, "SHS - Beluga")));
 
             var guard = Plan18(Bp18("Beluga", 200, 1, 100), Bp18("Beluga_2", 100, 5, 80));
@@ -151,7 +151,25 @@ namespace SEBlueprintOrganizer.Core.Tests
             var bentus = Plan18(Bp18("Bentus even", 100, 19, 5000), Bp18("Bentus even_1", 200, 1, 2000));
             var fe = bentus.ByRoot("bentus");
             Eq("v18 Bentus even: one family, newest and most complete", true, fe.Count == 2 && fe.Name == "Bentus even" && Row18(fe, "Bentus even").Selected && Row18(fe, "Bentus even").Status == RootFamilies.KeeperComplete && Row18(fe, "Bentus even_1").Status == RootFamilies.KeeperNewest);
-            Eq("v18 Bentus even reason", "kept: most complete, 19 subgrids vs 1 in newest", Row18(fe, "Bentus even").Reason);
+            Eq("v18 Bentus even reason", "kept: most complete, 18 subgrids vs 0 in newest", Row18(fe, "Bentus even").Reason);
+
+            var ship = Bp18("Beluga", 200, 1, 400);
+            ship.CoreIdsV = CoreGrids.Version;
+            ship.CoreGridIds = "10";
+            var docked = Bp18("Beluga_2", 100, 6, 400);
+            docked.CoreIdsV = CoreGrids.Version;
+            docked.CoreGridIds = "10";
+            var dockPlan = Plan18(ship, docked);
+            Eq("v18 a copy that only carries more docked ships is not the most complete", RootFamilies.PossibleDuplicate, Row18(dockPlan.ByRoot("beluga"), "Beluga_2").Status);
+            Eq("v18 the same core count keeps the newer copy as the only keeper", true, Row18(dockPlan.ByRoot("beluga"), "Beluga").Status == RootFamilies.KeeperNewest && !dockPlan.ByRoot("beluga").Rows.Any(r => r.Status == RootFamilies.KeeperComplete));
+
+            var thin = Bp18("Pike", 200, 2, 100);
+            thin.CoreIdsV = CoreGrids.Version;
+            thin.CoreGridIds = "1,2";
+            var full = Bp18("Pike_2", 100, 4, 100);
+            full.CoreIdsV = CoreGrids.Version;
+            full.CoreGridIds = "1,2,3,4,5,6,7,8,9,10";
+            Eq("v18 the most-complete reason counts subgrids, the core count minus 1", "kept: most complete, 9 subgrids vs 1 in newest", Row18(Plan18(thin, full).ByRoot("pike"), "Pike_2").Reason);
 
             var warthog = Plan18(Bp18("TORCH Warthog MK.III", 100, 23, 4000), Bp18("Warthog_2", 200, 18, 3793));
             var fw = warthog.ByRoot("warthog");

@@ -70,8 +70,10 @@ namespace SEBlueprintOrganizer.Core
 
     /// <summary>
     /// v18 A/B: the guided-cleanup rules. One family per root, named after the shortest member name. No station/ship split.
-    /// In each variant the newest copy and the most complete one (more subgrids, blocks only as the tie-break) are both
-    /// selected, with no 80% guard; a date tie falls back to completeness. The rest are possible duplicates and are never
+    /// In each variant the newest copy and the most complete one (more core grids, blocks only as the tie-break) are both
+    /// selected, with no 80% guard; a date tie falls back to completeness. Core grids are the build itself. A ship held
+    /// by a connector, landing gear or merge block does not count. The text says subgrids, so it shows that count minus 1.
+    /// An index from before core ids (CoreIdsV older) falls back to Grids. The rest are possible duplicates and are never
     /// selected for deletion. A different grid size, or a block count 5x off the main variant, joins unselected with a note.
     /// The numbered-series note stays. Grid ids are attached when the index already has them (<see cref="AttachIds"/>).
     /// </summary>
@@ -276,12 +278,12 @@ namespace SEBlueprintOrganizer.Core
             foreach (var vg in items.GroupBy(i => (i.Name.Variant ?? "") + "\n" + (i.Diff != null ? "D" : ""), StringComparer.Ordinal))
             {
                 var list = vg.ToList();
-                var ordered = list.OrderByDescending(i => i.E.SbcTicks).ThenByDescending(i => i.E.Grids).ThenByDescending(i => i.E.Blocks).ThenBy(i => i.E.Name, StringComparer.OrdinalIgnoreCase).ToList();
+                var ordered = list.OrderByDescending(i => i.E.SbcTicks).ThenByDescending(i => CoreCount(i.E)).ThenByDescending(i => i.E.Blocks).ThenBy(i => i.E.Name, StringComparer.OrdinalIgnoreCase).ToList();
                 var newest = ordered[0];
                 var best = newest;
                 foreach (var c in ordered)
-                    if (c.E.Grids > best.E.Grids || (c.E.Grids == best.E.Grids && c.E.Blocks > best.E.Blocks)) best = c;
-                bool moreGrids = best.E.Grids > newest.E.Grids;
+                    if (CoreCount(c.E) > CoreCount(best.E) || (CoreCount(c.E) == CoreCount(best.E) && c.E.Blocks > best.E.Blocks)) best = c;
+                bool moreGrids = CoreCount(best.E) > CoreCount(newest.E);
                 bool moreBlocks = !moreGrids && !ReferenceEquals(best, newest);
                 var series = FamilyProposals.NumberedSeries(ordered.Select(i => i.E).ToList());
                 if (series != null && !notes.Contains(series)) notes.Add(series);
@@ -299,13 +301,13 @@ namespace SEBlueprintOrganizer.Core
                         row.Status = KeeperNewest;
                         row.Selected = series == null;
                         row.Reason = "newest";
-                        if (moreGrids) row.Flag = "newest is missing subgrids (" + newest.E.Grids + " vs " + best.E.Grids + ")";
+                        if (moreGrids) row.Flag = "newest is missing subgrids (" + Subgrids(newest.E) + " vs " + Subgrids(best.E) + ")";
                     }
                     else if (moreGrids && ReferenceEquals(i, best))
                     {
                         row.Status = KeeperComplete;
                         row.Selected = series == null;
-                        row.Reason = "kept: most complete, " + best.E.Grids + " subgrids vs " + newest.E.Grids + " in newest";
+                        row.Reason = "kept: most complete, " + Subgrids(best.E) + " subgrids vs " + Subgrids(newest.E) + " in newest";
                     }
                     else
                     {
@@ -319,6 +321,26 @@ namespace SEBlueprintOrganizer.Core
                 }
             }
             if (notes.Count > 0) fam.Note = string.Join("; ", notes.ToArray());
+        }
+
+        /// <summary>Core grids of the build. CoreGridIds when the index has them; otherwise Grids (an older cache).</summary>
+        static int CoreCount(BpEntry e)
+        {
+            if (e != null && e.CoreIdsV == CoreGrids.Version)
+            {
+                if (string.IsNullOrEmpty(e.CoreGridIds)) return 0;
+                int n = 1;
+                for (int i = 0; i < e.CoreGridIds.Length; i++) if (e.CoreGridIds[i] == ',') n++;
+                return n;
+            }
+            return e == null ? 0 : e.Grids;
+        }
+
+        /// <summary>The number the text calls subgrids: the core count without the main grid.</summary>
+        static int Subgrids(BpEntry e)
+        {
+            int n = CoreCount(e);
+            return n > 0 ? n - 1 : 0;
         }
 
         static int Median(List<int> values)
