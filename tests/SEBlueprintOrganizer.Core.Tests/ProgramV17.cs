@@ -169,6 +169,29 @@ namespace SEBlueprintOrganizer.Core.Tests
             Eq("v17 D: every member of an unselected suggestion", "Sloop|Sloop 3", string.Join("|", FamilyProposals.DeclinedEntries(props).Select(e => e.Name)));
         }
 
+        /// <summary>v17 commit E: a trailing roman numeral (II to X) is a version mark; a numbered series (_1 .. _N) is suggested but starts unselected.</summary>
+        static void FamilyRomanSeriesTests()
+        {
+            Eq("v17 E: Warthog II joins Warthog", "warthog", FamilyNames.Stem("Warthog II"));
+            Eq("v17 E: III, IV, IX too", "warthog|warthog|warthog", FamilyNames.Stem("Warthog III") + "|" + FamilyNames.Stem("Warthog_IV") + "|" + FamilyNames.Stem("warthog ix"));
+            Eq("v17 E: V and X only in capitals (Rover v stays)", "warthog|rover v", FamilyNames.Stem("Warthog V") + "|" + FamilyNames.Stem("Rover v"));
+            Eq("v17 E: with a number after it", "warthog", FamilyNames.Stem("Warthog II 2"));
+            Eq("v17 E: a roman numeral that is the whole name stays", "ii|x", FamilyNames.Stem("II") + "|" + FamilyNames.Stem("X"));
+            Eq("v17 E: a roman numeral inside a word or the name stays", "civic|xi wing", FamilyNames.Stem("Civic") + "|" + FamilyNames.Stem("XI Wing"));
+            Eq("v17 E: I alone is not a version mark", "type i", FamilyNames.Stem("Type I"));
+
+            var s = new List<BpEntry> { Bp17("Ships/Grendel_1", 10), Bp17("Ships/Grendel_2", 20), Bp17("Ships/Grendel_3", 30), Bp17("Ships/Grendel", 40) };
+            var p = FamilyProposals.Build(s, null, e => false).Single();
+            Eq("v17 E: a numbered series is still suggested", 4, p.Members.Count);
+            Eq("v17 E: but starts unselected", false, p.Selected || p.Members.Any(m => m.Selected));
+            Eq("v17 E: with a short note why", true, p.Warning != null && p.Warning.StartsWith("numbered series (1 to 3): may be copies"));
+            var two = FamilyProposals.Build(new[] { Bp17("Ships/Frigate", 1), Bp17("Ships/Frigate 2", 2), Bp17("Ships/Frigate v3", 3) }, null, e => false).Single();
+            Eq("v17 E: a pair of numbers (Frigate, Frigate 2, Frigate v3) is not a series", true, two.Selected && two.Warning == null);
+            var dated = FamilyProposals.Build(new[] { Bp17("Ships/Base 2024-05-01", 1), Bp17("Ships/Base 2024-06-01", 2), Bp17("Ships/Base 2024-07-02", 3) }, null, e => false).Single();
+            Eq("v17 E: dated saves are not a numbered series", true, dated.Selected);
+            Eq("v17 E: (1) and #1 count as numbers", "1 to 3", FamilyProposals.NumberedSeries(new[] { Bp17("Ships/Tug (1)", 1), Bp17("Ships/Tug (2)", 2), Bp17("Ships/Tug #3", 3) }).Substring(17, 6));
+        }
+
         /// <summary>v17 commit C: the Family rules lists (ignore, split, kept together), parsing, defaults and the preview.</summary>
         static void FamilyRulesTests()
         {

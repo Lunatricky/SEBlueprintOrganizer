@@ -768,6 +768,10 @@ Check "v17 D migrate-declines: the settings.json declines move into the notes fi
 $r = Run @('family', 'remove', 'Fam17/Frigate')
 $fr = Get-Content "$f17\Frigate\bpo-notes.json" -Raw
 Check "v17 D family remove: the notes file remembers the decline (noFamilySuggestion) and the family is cleared" ($r.Code -eq 0 -and $fr -match '"noFamilySuggestion":\s*true' -and $fr -notmatch 'userFamily') ($r.Out + $fr)
+# v17 E: a trailing roman numeral is a version mark; a numbered series is suggested but starts unselected
+foreach ($n in 'Skiff_1', 'Skiff_2', 'Skiff_3', 'Skiff II') { Copy-Item "$local\Ships\Bushy v2test" "$f17\$n" -Recurse; Remove-Item "$f17\$n\bpo-notes.json" -ErrorAction SilentlyContinue }
+$r = Run @('family', 'propose', '--name', 'skiff')
+Check "v17 E: Skiff II joins Skiff_1 .. Skiff_3; the numbered series starts unselected with a note" ($r.Code -eq 0 -and $r.Out -match 'new family "Skiff"\s+4 blueprints\s+\(starts unselected\)\s+! numbered series \(1 to 3\): may be copies' -and $r.Out -match 'Fam17/Skiff II') $r.Out
 # v17 C: Family rules (words to ignore, words that split, names kept together) from settings.json
 foreach ($n in 'SHS Sloop', 'Sloop 2', 'Sloop Escort') { Copy-Item "$local\Ships\Bushy v2test" "$f17\$n" -Recurse; Remove-Item "$f17\$n\bpo-notes.json" -ErrorAction SilentlyContinue }
 $r = Run @('family', 'propose', '--name', 'sloop')
