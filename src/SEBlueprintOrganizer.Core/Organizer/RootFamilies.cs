@@ -20,7 +20,7 @@ namespace SEBlueprintOrganizer.Core
         public string Also;
         /// <summary>Set for a row that was added under a second family. It is not a member of that family.</summary>
         public bool Secondary;
-        /// <summary>Filled by <see cref="RootFamilies.AttachIds"/>: "shares a grid ID with …" or "carries the same docked grid".</summary>
+        /// <summary>Filled by <see cref="RootFamilies.AttachIds"/>: "shares a grid ID with …", "built from the same hull as …", or "carries the same docked grid".</summary>
         public string IdNote;
     }
 
@@ -53,12 +53,23 @@ namespace SEBlueprintOrganizer.Core
         public string Note;
     }
 
+    /// <summary>v18 H: a lone blueprint that shares a core grid with a real family. Round 2 means the user decides. Nothing is merged on its own.</summary>
+    public class RootMerge
+    {
+        public int Round;
+        public BpEntry Lone;
+        public string Family;
+        public string Root;
+        public string Note;
+    }
+
     /// <summary>v18: the read-only plan. Nothing here writes a blueprint, a notes file or a family.</summary>
     public class RootPlan
     {
         public RootRules Rules;
         public List<RootFamily> Families = new List<RootFamily>();
         public List<RootIdGroup> IdGroups = new List<RootIdGroup>();
+        public List<RootMerge> Merges = new List<RootMerge>();
 
         public RootFamily ByRoot(string root)
         {
@@ -127,14 +138,24 @@ namespace SEBlueprintOrganizer.Core
 
         /// <summary>
         /// A shared core id (main grid, or a subgrid on a rotor, piston, hinge or wheel) is the same build.
-        /// A shared loose id only notes "carries the same docked grid". No shared id adds nothing.
+        /// The same root keeps "shares a grid ID with". Different roots where both families have 2 or more
+        /// blueprints stay separate, with "built from the same hull as", and no merge. A lone blueprint
+        /// (its root has one blueprint) against a family of 2 or more is a round-2 join on <see cref="RootPlan.Merges"/>.
+        /// Two lone blueprints keep "shares a grid ID with". A shared loose id only notes "carries the same docked grid".
+        /// No shared id adds nothing. Families are not changed.
         /// </summary>
         public static void AttachIds(RootPlan plan)
         {
             if (plan == null) return;
             plan.IdGroups.Clear();
+            if (plan.Merges == null) plan.Merges = new List<RootMerge>();
+            plan.Merges.Clear();
             var rows = plan.Primary.Where(r => r.E != null).ToList();
             foreach (var r in rows) r.IdNote = null;
+            var famOf = new Dictionary<BpEntry, RootFamily>();
+            foreach (var f in plan.Families)
+                foreach (var row in f.Rows)
+                    if (row.E != null && !famOf.ContainsKey(row.E)) famOf[row.E] = f;
             var parent = new Dictionary<BpEntry, BpEntry>();
             Func<BpEntry, BpEntry> find = null;
             find = e => { BpEntry p; if (!parent.TryGetValue(e, out p) || ReferenceEquals(p, e)) return e; return parent[e] = find(p); };
@@ -169,10 +190,29 @@ namespace SEBlueprintOrganizer.Core
                 foreach (var r in rows)
                 {
                     if (!kv.Value.Contains(r.E)) continue;
-                    var others = kv.Value.Where(e => !ReferenceEquals(e, r.E)).Select(e => e.Name).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
-                    if (others.Count > 0) r.IdNote = "shares a grid ID with " + string.Join(", ", others.ToArray());
+                    var share = new List<string>();
+                    var hull = new List<string>();
+                    RootFamily mine;
+                    famOf.TryGetValue(r.E, out mine);
+                    foreach (var other in kv.Value)
+                    {
+                        if (ReferenceEquals(other, r.E) || string.IsNullOrEmpty(other.Name)) continue;
+                        RootFamily theirs;
+                        famOf.TryGetValue(other, out theirs);
+                        bool sameRoot = mine != null && theirs != null && string.Equals(mine.Root, theirs.Root, StringComparison.OrdinalIgnoreCase);
+                        int myCount = mine == null ? 1 : mine.Count;
+                        int theirCount = theirs == null ? 1 : theirs.Count;
+                        if (sameRoot || (myCount < 2 && theirCount < 2)) share.Add(other.Name);
+                        else hull.Add(other.Name);
+                    }
+                    r.IdNote = IdPhrase(share, hull);
                 }
+                NoteJoins(plan, kv.Value, famOf);
             }
+            plan.Merges = plan.Merges
+                .OrderBy(m => m.Lone == null ? "" : m.Lone.Name, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(m => m.Family ?? "", StringComparer.OrdinalIgnoreCase)
+                .ToList();
             var dockSeen = new HashSet<string>(StringComparer.Ordinal);
             foreach (var kv in looseOf)
             {
@@ -201,6 +241,55 @@ namespace SEBlueprintOrganizer.Core
                 var key = string.Join("|", group.Select(e => e.Path ?? e.Name ?? "").OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToArray());
                 if (!dockSeen.Add(key)) continue;
                 plan.IdGroups.Add(new RootIdGroup { SameBuild = false, Members = group, Note = "carries the same docked grid" });
+            }
+        }
+
+        static string IdPhrase(List<string> share, List<string> hull)
+        {
+            var shareNames = share.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToArray();
+            var hullNames = hull.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToArray();
+            string note = null;
+            if (shareNames.Length > 0) note = "shares a grid ID with " + string.Join(", ", shareNames);
+            if (hullNames.Length > 0)
+            {
+                var hullNote = "built from the same hull as " + string.Join(", ", hullNames);
+                note = note == null ? hullNote : note + "; " + hullNote;
+            }
+            return note;
+        }
+
+        /// <summary>A lone blueprint (one member) that shares a core grid with a family of 2 or more is a round-2 join. Both sides of 2 or more are not.</summary>
+        static void NoteJoins(RootPlan plan, List<BpEntry> group, Dictionary<BpEntry, RootFamily> famOf)
+        {
+            var byFam = new Dictionary<RootFamily, List<BpEntry>>();
+            foreach (var e in group)
+            {
+                RootFamily f;
+                if (!famOf.TryGetValue(e, out f) || f == null) continue;
+                List<BpEntry> list;
+                if (!byFam.TryGetValue(f, out list)) { list = new List<BpEntry>(); byFam[f] = list; }
+                if (!list.Contains(e)) list.Add(e);
+            }
+            foreach (var loneFam in byFam.Keys)
+            {
+                if (loneFam.Count != 1 || loneFam.Rows.Count == 0) continue;
+                var lone = loneFam.Rows[0].E;
+                if (lone == null || !group.Contains(lone)) continue;
+                foreach (var otherFam in byFam.Keys)
+                {
+                    if (ReferenceEquals(otherFam, loneFam) || otherFam.Count < 2) continue;
+                    if (string.Equals(otherFam.Root, loneFam.Root, StringComparison.OrdinalIgnoreCase)) continue;
+                    var names = byFam[otherFam].Select(e => e.Name).Where(n => !string.IsNullOrEmpty(n)).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToArray();
+                    if (names.Length == 0) continue;
+                    plan.Merges.Add(new RootMerge
+                    {
+                        Round = 2,
+                        Lone = lone,
+                        Family = otherFam.Name,
+                        Root = otherFam.Root,
+                        Note = "built from the same hull as " + string.Join(", ", names),
+                    });
+                }
             }
         }
 

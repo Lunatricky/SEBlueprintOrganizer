@@ -248,6 +248,7 @@ Recipes (recipe.json next to a project's blueprint-organizer.json):
                 foreach (var row in f.Rows.Concat(f.AlsoRows)) Console.WriteLine("    " + PlanLine(row));
             }
             Console.WriteLine(Plural.N(fams.Count, "family", "families") + ". Read only: nothing was written.");
+            PrintJoins(plan.Merges, q);
             PrintIdLines("Same build: ", plan.IdGroups.Where(g => g.SameBuild && IdHit(g, q)));
             PrintIdLines("Docked grid: ", plan.IdGroups.Where(g => !g.SameBuild && IdHit(g, q)));
             return 0;
@@ -267,6 +268,26 @@ Recipes (recipe.json next to a project's blueprint-organizer.json):
         {
             if (string.IsNullOrEmpty(q)) return true;
             return g.Members.Any(e => e != null && ((e.Name ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0 || (e.RelPath ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0));
+        }
+
+        static void PrintJoins(IEnumerable<RootMerge> merges, string q)
+        {
+            if (merges == null) return;
+            foreach (var m in merges)
+            {
+                if (m == null || m.Lone == null) continue;
+                if (!string.IsNullOrEmpty(q) && !JoinHit(m, q)) continue;
+                Console.WriteLine("Join? " + m.Lone.Name + " -> " + m.Family + " (" + m.Note + ")");
+            }
+        }
+
+        static bool JoinHit(RootMerge m, string q)
+        {
+            if ((m.Lone.Name ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            if ((m.Lone.RelPath ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            if ((m.Family ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            if ((m.Root ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            return false;
         }
 
         static void PrintIdLines(string label, IEnumerable<RootIdGroup> groups)

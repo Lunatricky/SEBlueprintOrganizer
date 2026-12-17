@@ -348,6 +348,7 @@ namespace SEBlueprintOrganizer.Core.Tests
             Eq("v18 the core note names the other blueprint", "shares a grid ID with Beta ship", shared.Primary.First(r => r.E == alpha).IdNote);
             Eq("v18 the other side names this one", "shares a grid ID with Alpha ship", shared.Primary.First(r => r.E == beta).IdNote);
             Eq("v18 a shared id does not merge the two names into one family", true, shared.ByRoot("alpha") != null && shared.ByRoot("beta") != null);
+            Eq("v18 two lone blueprints keep the grid-id note and are not a join", 0, shared.Merges.Count);
 
             var one = Bp18("Beluga", 2);
             var two = Bp18("Beluga", 1);
@@ -376,6 +377,48 @@ namespace SEBlueprintOrganizer.Core.Tests
 
             var quiet = Plan18(Bp18("Quiet", 1), Bp18("Quiet_2", 2));
             Eq("v18 no shared id adds nothing", true, quiet.IdGroups.Count == 0 && quiet.Primary.All(r => r.IdNote == null));
+        }
+
+        /// <summary>v18 H: two real families that share a hull stay separate. A lone blueprint is a round-2 join, not a merge.</summary>
+        static void RootHullTests()
+        {
+            var beluga = Bp18("Beluga", 2); beluga.CoreGridIds = "10";
+            var beluga2 = Bp18("Beluga_2", 1); beluga2.CoreGridIds = "11";
+            var warthog = Bp18("Warthog", 2); warthog.CoreGridIds = "10";
+            var warthog2 = Bp18("Warthog_2", 1); warthog2.CoreGridIds = "12";
+            var separate = Plan18(beluga, beluga2, warthog, warthog2);
+            var belugaFam = separate.ByRoot("beluga");
+            var warthogFam = separate.ByRoot("warthog");
+            Eq("v18 two families that share a hull stay separate", true, belugaFam != null && belugaFam.Count == 2 && warthogFam != null && warthogFam.Count == 2 && separate.Merges.Count == 0);
+            Eq("v18 the shared hull is a note, not a grid-id share, when the other side is its own family", "built from the same hull as Warthog", separate.Primary.First(r => r.E == beluga).IdNote);
+            Eq("v18 the other family names this hull", "built from the same hull as Beluga", separate.Primary.First(r => r.E == warthog).IdNote);
+            Eq("v18 a copy that does not share the grid has no hull note", null, separate.Primary.First(r => r.E == beluga2).IdNote);
+
+            var both = Bp18("Beluga", 4); both.CoreGridIds = "10";
+            var both2 = Bp18("Beluga_2", 3); both2.CoreGridIds = "10";
+            var hog = Bp18("Warthog", 2); hog.CoreGridIds = "10";
+            var hog2 = Bp18("Warthog_2", 1); hog2.CoreGridIds = "10";
+            var mixed = Plan18(both, both2, hog, hog2);
+            Eq("v18 a same-root copy stays a grid-id note beside the hull note", "shares a grid ID with Beluga_2; built from the same hull as Warthog, Warthog_2", mixed.Primary.First(r => r.E == both).IdNote);
+            Eq("v18 that pair is still not a join", 0, mixed.Merges.Count);
+
+            var g1 = Bp18("GAU Turret", 1); g1.CoreGridIds = "5";
+            var g2 = Bp18("GAU Turret 2", 2); g2.CoreGridIds = "5";
+            var u1 = Bp18("UEA Hellas", 1); u1.CoreGridIds = "5";
+            var u2 = Bp18("UEA Hellas 2", 2); u2.CoreGridIds = "5";
+            var wide = Plan18(g1, g2, u1, u2);
+            Eq("v18 two multi-word families that share a hull stay separate", true, wide.ByRoot("gau turret") != null && wide.ByRoot("gau turret").Count == 2 && wide.ByRoot("uea hellas") != null && wide.ByRoot("uea hellas").Count == 2 && wide.Merges.Count == 0);
+            Eq("v18 the multi-word hull note names the other family", "shares a grid ID with GAU Turret 2; built from the same hull as UEA Hellas, UEA Hellas 2", wide.Primary.First(r => r.E == g1).IdNote);
+
+            var pike = Bp18("Pike", 2); pike.CoreGridIds = "77";
+            var pike2 = Bp18("Pike_2", 1); pike2.CoreGridIds = "77";
+            var skiff = Bp18("Exploration Skiff", 3); skiff.CoreGridIds = "77";
+            var join = Plan18(pike, pike2, skiff);
+            var merge = join.Merges.Count == 1 ? join.Merges[0] : null;
+            Eq("v18 a lone blueprint sharing a core grid is a round-2 join", true, merge != null && merge.Round == 2 && merge.Lone == skiff && merge.Family == "Pike" && merge.Root == "pike" && merge.Note == "built from the same hull as Pike, Pike_2");
+            Eq("v18 the lone blueprint's note names the hull", "built from the same hull as Pike, Pike_2", join.Primary.First(r => r.E == skiff).IdNote);
+            Eq("v18 the family keeps its own copy note and adds the hull", "shares a grid ID with Pike_2; built from the same hull as Exploration Skiff", join.Primary.First(r => r.E == pike).IdNote);
+            Eq("v18 the join does not move the lone blueprint into the family", true, join.ByRoot("pike").Count == 2 && join.ByRoot("exploration").Count == 1 && !join.ByRoot("pike").Rows.Any(r => r.E == skiff));
         }
 
         static string Armor18(int x, long entity, string extra = "")

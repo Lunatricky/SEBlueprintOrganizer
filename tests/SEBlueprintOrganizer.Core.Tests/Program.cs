@@ -114,6 +114,7 @@ namespace SEBlueprintOrganizer.Core.Tests
                 new KeyValuePair<string, Action>("v18 Vanilla is never a root", RootVanillaTests),
                 new KeyValuePair<string, Action>("v18 default root lists save as null", RootSaveTests),
                 new KeyValuePair<string, Action>("v18 grid id notes", RootIdNoteTests),
+                new KeyValuePair<string, Action>("v18 same hull, separate families", RootHullTests),
                 new KeyValuePair<string, Action>("v18 core and loose grid ids", CoreGridTests),
                 new KeyValuePair<string, Action>("v17 declines only what was deselected", FamilyDeclineOnlyChangedTests),
                 new KeyValuePair<string, Action>("v17 Possible copies and words that split", PossibleCopiesSplitTests),
