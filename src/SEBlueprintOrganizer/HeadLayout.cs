@@ -92,8 +92,13 @@ namespace SEBlueprintOrganizer
                 // projections button sat lower than Select all / Select none after its count changed). So: lay out, read the fresh positions,
                 // align, and repeat until a pass changes nothing (at most 4), with a last layout when the final pass still changed something.
                 var changed = true;
-                for (var pass = 0; pass < 4 && changed; pass++) { row.PerformLayout(); changed = AlignPass(row); }
-                if (changed) row.PerformLayout();
+                // (Control.PerformLayout does nothing while the row is already inside its Layout event, so the layout engine is called directly.)
+var parentNeedsLayout = false;
+                for (var pass = 0; pass < 4 && changed; pass++) { parentNeedsLayout |= row.LayoutEngine.Layout(row, new LayoutEventArgs(row, "Margin")); changed = AlignPass(row); }
+                if (changed) parentNeedsLayout |= row.LayoutEngine.Layout(row, new LayoutEventArgs(row, "Margin"));
+                row.PerformLayout();
+                // an AutoSize row that grew or shrank (a line wrapped) tells its parent, as the engine would after the Layout event
+                if (parentNeedsLayout && row.Parent != null) row.Parent.PerformLayout(row, "Bounds");
             }
             finally { _aligning.Remove(row); }
         }

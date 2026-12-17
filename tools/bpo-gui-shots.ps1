@@ -1404,6 +1404,81 @@ V15Check ('Check / apply setup: dragging the splitter gives the Will write box t
 Shot $sf '136-setup-splitter'
 $sf.Close(); $sf.Dispose(); Pump 300
 
+# ---- v16: the Clear button stays level after Select all, a popup over a minimized window, the busy cursor after a cleanup ----
+# Everything stays invisible: the main window is at -20000 (or fully transparent while it is minimized), dialogs are transparent, captures use DrawToBitmap.
+function V16Check($name, [bool]$ok) { if (-not $ok) { throw "v16 check failed: $name" }; Write-Host "ok  $name" }
+$env:BPO_NO_PROMPT = '1'; $env:BPO_BATCH_DELAY_MS = '2500'
+Call $f 'RefreshIndex' @(); Pump 6000
+Call $f 'ShowTab' @('proj'); Pump 1500
+$pg = (Get $f '_projGrid').psobject.BaseObject; $pnl = (Get $f '_projPanel').psobject.BaseObject
+$allP = FindButton $pnl 'Select all'; $noneP = FindButton $pnl 'Select none'; $clr = (Get $f '_projClean').psobject.BaseObject
+V16Check ('Projections lists the sandbox blueprint with a nested projection (' + $pg.Rows.Count + ' row(s))') ($pg.Rows.Count -ge 1 -and $pg.Rows[0].Tag -ne $null)
+function LevelText { $a = ScreenRect $allP; $n = ScreenRect $noneP; $c = ScreenRect $clr; 'Select all top ' + $a.Top + ' h ' + $a.Height + ' | Select none top ' + $n.Top + ' h ' + $n.Height + " | '" + $clr.Text + "' top " + $c.Top + ' h ' + $c.Height }
+function IsLevel { $a = ScreenRect $allP; $n = ScreenRect $noneP; $c = ScreenRect $clr; ($c.Top -eq $a.Top) -and ($c.Top -eq $n.Top) -and ($c.Height -eq $a.Height) -and ($c.Height -eq $n.Height) }
+V16Check ('Clear nested projections is level with Select all / Select none before selecting (' + (LevelText) + ')') (IsLevel)
+$allP.PerformClick(); Pump 600
+V16Check ('after Select all the Clear button shows the count and stays level (' + (LevelText) + ')') ($clr.Text -match '^Clear nested projections \([1-9]\d*\)$' -and (IsLevel))
+Shot $f '137-projections-select-all-level'
+$noneP.PerformClick(); Pump 400; $allP.PerformClick(); Pump 600
+V16Check ('still level after Select none and Select all again (' + (LevelText) + ')') (IsLevel)
+# --- the cleanup, with the tab switched away while it runs ---
+AutoAnswer 'Clear nested projections' 'Clear nested projections'
+$clr.PerformClick(); Pump 900
+V16Check 'the busy cursor is on while the cleanup runs' ($f.UseWaitCursor -and (Get $f '_projBusy') -gt 0)
+Call $f 'ShowTab' @('dup'); Pump 500
+$t = 0; while ((Get $f '_projBusy') -gt 0 -and $t -lt 160) { Pump 500; $t++ }
+Pump 1500
+V16Check ('the cleanup finished (' + $t + ' x 0.5 s)') ((Get $f '_projBusy') -eq 0)
+$sum = @([System.Windows.Forms.Application]::OpenForms | Where-Object { $_.GetType().Name -eq 'BatchSummaryDialog' }) | Select-Object -First 1
+V16Check 'the batch summary opened' ($sum -ne $null)
+if ($sum -ne $null) { Shot $sum '138-batch-summary-after-cleanup' }
+$wait = [System.Windows.Forms.Cursors]::WaitCursor
+function StuckList { $res = @(); if ($f.UseWaitCursor -or $f.Cursor -eq $wait) { $res += 'main window' }
+  foreach ($pn in '_libPanel', '_detailPanel', '_dupPanel', '_projPanel', '_histPanel', '_workPanel') { $p = Get $f $pn; if ($p -eq $null) { continue }; $p = $p.psobject.BaseObject
+    foreach ($c in (@($p) + @(AllCtl $p))) { if ($c.UseWaitCursor -or $c.Cursor -eq $wait) { $res += ($pn + ': ' + $c.GetType().Name) } } }
+  if ($sum -ne $null -and ($sum.UseWaitCursor -or $sum.Cursor -eq $wait)) { $res += 'summary dialog' }
+  $res }
+$stuck = @(StuckList)
+V16Check ('busy cursor gone on the window, every tab (also the one switched away) and the summary (' + $stuck.Count + ' control(s) still busy' + $(if ($stuck.Count) { ': ' + ($stuck -join ', ') } else { '' }) + ')') ($stuck.Count -eq 0)
+Call $f 'ShowTab' @('proj'); Pump 1200
+$stuck = @(StuckList)
+V16Check ('busy cursor still gone after switching back to Projections (' + $stuck.Count + ' busy)') ($stuck.Count -eq 0)
+V16Check ('the cleanup result is shown (' + (Get $f '_projSummary').Text + ')') ((Get $f '_projSummary').Text -match 'Finished: [1-9]\d* cleared')
+Shot $f '139-projections-after-cleanup'
+if ($sum -ne $null) { $sum.Close(); $sum.Dispose(); Pump 300 }
+# --- a popup while the main window is minimized ---
+Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class V16Flash { [StructLayout(LayoutKind.Sequential)] public struct FW { public uint cbSize; public IntPtr hwnd; public uint dwFlags; public uint uCount; public uint dwTimeout; } [DllImport("user32.dll")] static extern bool FlashWindowEx(ref FW p); public static void Stop(IntPtr h) { var fw = new FW { cbSize = (uint)Marshal.SizeOf(typeof(FW)), hwnd = h, dwFlags = 0, uCount = 0, dwTimeout = 0 }; FlashWindowEx(ref fw); } }' -ErrorAction SilentlyContinue
+$bsT = @($exe.GetTypes() | Where-Object { $_.Name -eq 'BatchSummaryDialog' })[0]; $sl = New-Object 'System.Collections.Generic.List[string]'
+$saveBounds = $f.Bounds
+$f.Opacity = 0; $f.Location = New-Object System.Drawing.Point 500, 150; Pump 600
+$f.WindowState = 'Minimized'; Pump 900
+V16Check 'the main window is minimized' ($f.WindowState -eq 'Minimized')
+$rb = $f.RestoreBounds; $wa = [System.Windows.Forms.Screen]::FromRectangle($rb).WorkingArea
+function WantAt($d) { $x = $rb.X + [int][Math]::Floor(($rb.Width - $d.Width) / 2); $y = $rb.Y + [int][Math]::Floor(($rb.Height - $d.Height) / 2)
+  $x = [Math]::Max($wa.X, [Math]::Min($x, $wa.X + $wa.Width - $d.Width)); $y = [Math]::Max($wa.Y, [Math]::Min($y, $wa.Y + $wa.Height - $d.Height)); New-Object System.Drawing.Point $x, $y }
+$d1 = [Activator]::CreateInstance($bsT, [Reflection.BindingFlags]'Public,NonPublic,Instance', $null, [object[]]@('Clear nested projections', 'Clear nested projections: 92 cleared', $sl.psobject.BaseObject), $null); $d1.Opacity = 0; $d1.Show($f); Pump 1000
+$w1 = WantAt $d1
+V16Check ('batch summary over a minimized window: at ' + $d1.Location + ', centred on the restore position ' + $rb + ' (want ' + $w1 + ')') ([Math]::Abs($d1.Left - $w1.X) -le 1 -and [Math]::Abs($d1.Top - $w1.Y) -le 1 -and -not ($d1.Left -eq 0 -and $d1.Top -eq 0))
+$kd2 = [Activator]::CreateInstance($cdT, [Reflection.BindingFlags]'NonPublic,Instance', $null, [object[]]@('Kill', 'Kill 2 blueprints?', $true, $acts), $null); $kd2.Opacity = 0; $kd2.Show($f); Pump 1000
+$w2 = WantAt $kd2
+V16Check ('Kill confirm over a minimized window: at ' + $kd2.Location + ' (want ' + $w2 + ')') ([Math]::Abs($kd2.Left - $w2.X) -le 1 -and [Math]::Abs($kd2.Top - $w2.Y) -le 1)
+$tfT = $exe.GetType('SEBlueprintOrganizer.TaskbarFlash'); $nd = $tfT.GetMethod('Needed', $BF)
+$n1 = $nd.Invoke($null, [object[]]@($f.psobject.BaseObject, [long]6000)); $n2 = $nd.Invoke($null, [object[]]@($f.psobject.BaseObject, [long]1000))
+V16Check ('taskbar flash: a 6 s job that ends with the window minimized flashes (' + $n1 + '), a 1 s job does not (' + $n2 + ')') ($n1 -eq $true -and $n2 -eq $false)
+$tfT.GetMethod('JobEnded', $BF).Invoke($null, [object[]]@($f.psobject.BaseObject, [long]6000))   # FlashWindowEx runs; stopped again below
+[V16Flash]::Stop($f.Handle)
+$f.WindowState = 'Normal'; Pump 1200
+$fb = $f.Bounds
+V16Check ('after restoring the main window the dialogs are over it (window ' + $fb + ', summary ' + $d1.Bounds + ', Kill confirm ' + $kd2.Bounds + ')') ($fb.Contains($d1.Bounds) -and $fb.Contains($kd2.Bounds))
+$cx = [Math]::Abs((($d1.Left + $d1.Width / 2) - ($fb.Left + $fb.Width / 2))); $cy = [Math]::Abs((($d1.Top + $d1.Height / 2) - ($fb.Top + $fb.Height / 2)))
+V16Check ('the summary is centred over the restored window (off by ' + [int]$cx + ' / ' + [int]$cy + ' px)') ($cx -le 3 -and $cy -le 3)
+$bm = New-Object System.Drawing.Bitmap $f.Width, $f.Height; $f.DrawToBitmap($bm, (New-Object System.Drawing.Rectangle 0, 0, $f.Width, $f.Height))
+foreach ($dd in $d1, $kd2) { $b2 = New-Object System.Drawing.Bitmap $dd.Width, $dd.Height; $dd.DrawToBitmap($b2, (New-Object System.Drawing.Rectangle 0, 0, $dd.Width, $dd.Height)); $g2 = [System.Drawing.Graphics]::FromImage($bm); $g2.DrawImage($b2, ($dd.Left - $f.Left), ($dd.Top - $f.Top)); $g2.Dispose(); $b2.Dispose() }
+$bm.Save((Join-Path $Out '140-popups-over-restored-window.png')); $bm.Dispose(); Write-Host 'shot 140-popups-over-restored-window'
+$d1.Close(); $d1.Dispose(); $kd2.Close(); $kd2.Dispose(); Pump 300
+$f.Opacity = 1; $f.Location = New-Object System.Drawing.Point -20000, 100; Pump 500
+Remove-Item Env:\BPO_BATCH_DELAY_MS -ErrorAction SilentlyContinue
+
 Call $f 'ShowTab' @('lib'); Pump 500
 Write-Host ("shots in $Out")
 $f.Close(); Pump 500
