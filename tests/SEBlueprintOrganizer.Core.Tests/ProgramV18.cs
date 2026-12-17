@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -664,6 +665,50 @@ namespace SEBlueprintOrganizer.Core.Tests
             Eq("v18 the first casing is kept and a repeat is dropped", "warthog line", string.Join("|", trimmed.ToArray()));
             var skipped = RootFamilies.PickerOrder(new[] { Bp18("Small Grid 4415", 1), Bp18("Warthog", 2) }, new[] { "Small Grid 4415", "Zebra" });
             Eq("v18 a game-default name is not a matching root", "Small Grid 4415|Zebra", string.Join("|", skipped.ToArray()));
+        }
+
+        static string Names18(IEnumerable<RootRow> rows)
+        {
+            if (rows == null) return "";
+            return string.Join(", ", rows.Where(r => r != null && r.E != null).Select(r => r.E.Name).ToArray());
+        }
+
+        /// <summary>v18 O: Kill all leaves a numbered series and a more-blocks row, and skips rows the search, folder or Selected only filter hid.</summary>
+        static void RootDupKillTests()
+        {
+            var series = RootDupGroups.Build(new[] { Bp18("Missile 1", 1), Bp18("Missile 2", 2), Bp18("Missile 3", 3), Bp18("Missile 4", 4) });
+            List<RootRow> kill, skip;
+            RootDupGroups.Partition(RootDupGroups.Visible(series[0], "", null, false, null), out kill, out skip);
+            Eq("v18 a numbered series is left out of Kill all", 0, kill.Count);
+            Eq("v18 the numbered series is skipped for a check", "Missile 3, Missile 2, Missile 1", Names18(skip));
+            Eq("v18 the skip note names the numbered series", "3 copies skipped and left for you to check (numbered series).", RootDupGroups.SkipNote(skip));
+
+            var heavier = Bp18("Calypso_2", 50, 1, 900);
+            var plain = Bp18("Calypso_1", 100, 1, 400);
+            var blocks = RootDupGroups.Build(new[] { Bp18("Calypso", 200, 1, 400), plain, heavier });
+            RootDupGroups.Partition(RootDupGroups.Visible(blocks[0], "", null, false, null), out kill, out skip);
+            Eq("v18 an older copy with more blocks is left out of Kill all", "Calypso_1", Names18(kill));
+            Eq("v18 the more-blocks copy is skipped", "Calypso_2", Names18(skip));
+            Eq("v18 the skip note names more blocks", "1 copy skipped and left for you to check (older copy has more blocks).", RootDupGroups.SkipNote(skip));
+
+            var hidden = Bp18("Calypso_3", 40, 1, 400);
+            hidden.RelPath = "Workshop/Calypso_3";
+            var mixed = RootDupGroups.Build(new[] { Bp18("Calypso", 200, 1, 400), plain, hidden });
+            var folder = new FilterChoice("folder", "Folder", DupFilters.Local, DupFilters.Workshop);
+            folder.Selected.Add(DupFilters.Local);
+            var shown = RootDupGroups.Visible(mixed[0], "", folder, false, null);
+            Eq("v18 the family header count is the visible copies", 1, shown.Count);
+            RootDupGroups.Partition(shown, out kill, out skip);
+            Eq("v18 a folder filter hides the other copies from Kill all", "Calypso_1", Names18(kill));
+            Eq("v18 the filtered-out copy is not skipped as a check", 0, skip.Count);
+
+            var searched = RootDupGroups.Visible(mixed[0], "Calypso_1", null, false, null);
+            Eq("v18 a search hides the copies that do not match", "Calypso_1", Names18(searched));
+            Eq("v18 a search that matches the family shows every older copy", 2, RootDupGroups.Visible(mixed[0], "Calypso", null, false, null).Count);
+
+            var picked = mixed[0].Older.First(r => r.E.Name == "Calypso_1").E.Path;
+            var only = RootDupGroups.Visible(mixed[0], "", null, true, new HashSet<string>(StringComparer.OrdinalIgnoreCase) { picked });
+            Eq("v18 Selected only leaves the unselected copies out of Kill all", "Calypso_1", Names18(only));
         }
     }
 }

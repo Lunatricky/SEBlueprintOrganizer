@@ -672,7 +672,7 @@ namespace SEBlueprintOrganizer
                 famSep.Visible = mergeFam.Visible || sug;
                 sel.Visible = clr.Visible = del.Visible = n > 0 || !sug;
                 var rg = RootDupCurrent();
-                killFam.Visible = rg != null && rg.Older.Count > 0;
+                killFam.Visible = VisibleRootDups(rg).Count > 0;
                 killFam.Text = "Kill all older copies in this family…";
             };
             return m;
@@ -711,7 +711,7 @@ namespace SEBlueprintOrganizer
                 if (sg != null && sg.G != null) r.Cells["tick"].Value = ToCheck(PossibleCopies.HeaderState(sg.G, _dupTicked));
                 else if (sr != null) r.Cells["tick"].Value = _dupTicked.Contains(sr.E.Path) ? CheckState.Checked : CheckState.Unchecked;
                 var rg = r.Tag as RootDupGroup; var rh = r.Tag as RootDupHit;
-                if (rg != null) r.Cells["tick"].Value = ToCheck(RootDupHeaderState(rg, _dupTicked));
+                if (rg != null) r.Cells["tick"].Value = ToCheck(RootDupHeaderState(VisibleRootDups(rg), _dupTicked));
                 else if (rh != null && rh.E != null) r.Cells["tick"].Value = _dupTicked.Contains(rh.E.Path) ? CheckState.Checked : CheckState.Unchecked;
             }
             _dupGrid.Invalidate();
@@ -722,7 +722,7 @@ namespace SEBlueprintOrganizer
         {
             if (_dupDelete == null) return;
             _dupDelete.Text = "Kill selected (" + _dupTicked.Count + ")…"; _dupDelete.Enabled = _dupTicked.Count > 0;
-            if (_dupKillFamily != null) { var rg = RootDupCurrent(); _dupKillFamily.Enabled = rg != null && rg.Older.Count > 0; }
+            if (_dupKillFamily != null) _dupKillFamily.Enabled = VisibleRootDups(RootDupCurrent()).Count > 0;
             if (_possAll != null) _possAll.Enabled = PossibleCopies.AllSelectable(_possible).Count > 0;
             if (_dupFamilyBtn != null) _dupFamilyBtn.Enabled = DupCurrentFamily() != null;
             if (_dupOlderBtn != null) _dupOlderBtn.Enabled = _dupFams.Any(f => f.OlderCount > 0);

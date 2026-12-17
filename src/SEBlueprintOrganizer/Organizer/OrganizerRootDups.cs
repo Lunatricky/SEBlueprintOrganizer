@@ -30,6 +30,15 @@ namespace SEBlueprintOrganizer
                     if (r != null && r.E != null && !string.IsNullOrEmpty(r.E.Path)) yield return r.E.Path;
         }
 
+        /// <summary>v18 O: older copies of this family that the search, folder and Selected only filters are showing.</summary>
+        List<RootRow> VisibleRootDups(RootDupGroup g)
+        {
+            if (g == null) return new List<RootRow>();
+            var folder = _dupFilters == null ? null : _dupFilters.Folder;
+            var selectedOnly = _dupFilters != null && _dupFilters.SelectedOnly;
+            return RootDupGroups.Visible(g, _dupQuery, folder, selectedOnly, _dupTicked);
+        }
+
         /// <summary>The family of the current Duplicates row when it is a v18 header or one of its older copies.</summary>
         RootDupGroup RootDupCurrent()
         {
@@ -41,12 +50,13 @@ namespace SEBlueprintOrganizer
             return hit == null ? null : hit.Group;
         }
 
-        static TickState RootDupHeaderState(RootDupGroup g, ICollection<string> ticked)
+        static TickState RootDupHeaderState(IList<RootRow> visible, ICollection<string> ticked)
         {
             int n = 0, on = 0;
-            foreach (var r in g.Older)
+            if (visible == null) return TickState.None;
+            foreach (var r in visible)
             {
-                if (r == null || r.E == null) continue;
+                if (r == null || r.E == null || string.IsNullOrEmpty(r.E.Path)) continue;
                 n++;
                 if (ticked.Contains(r.E.Path)) on++;
             }
@@ -58,23 +68,31 @@ namespace SEBlueprintOrganizer
         {
             if (g == null) return;
             var paths = new List<string>();
-            foreach (var r in g.Older) if (r != null && r.E != null && !paths.Contains(r.E.Path)) paths.Add(r.E.Path);
+            foreach (var r in VisibleRootDups(g)) if (r != null && r.E != null && !string.IsNullOrEmpty(r.E.Path) && !paths.Contains(r.E.Path)) paths.Add(r.E.Path);
             var allOn = paths.Count > 0 && paths.All(_dupTicked.Contains);
             foreach (var p in paths) { if (allOn) _dupTicked.Remove(p); else _dupTicked.Add(p); }
             RefreshDupTicks();
         }
 
-        /// <summary>Kill the older copies of this family through the existing confirm. Each one is snapshotted into the 30-day bin first.</summary>
+        /// <summary>Kill the visible safe older copies of this family through the existing confirm. Each one is snapshotted into the 30-day bin first. Numbered-series and more-blocks rows are left.</summary>
         void KillOlderInFamily(RootDupGroup g)
         {
             if (g == null) return;
+            List<RootRow> killRows, skipped;
+            RootDupGroups.Partition(VisibleRootDups(g), out killRows, out skipped);
             var list = new List<BpEntry>();
-            foreach (var r in g.Older)
+            foreach (var r in killRows)
             {
-                if (r == null || r.E == null || r.Status != RootFamilies.PossibleDuplicate) continue;
+                if (r == null || r.E == null) continue;
                 if (!list.Any(e => string.Equals(e.Path, r.E.Path, StringComparison.OrdinalIgnoreCase))) list.Add(r.E);
             }
-            DeleteBlueprints(list);
+            var note = RootDupGroups.SkipNote(skipped);
+            if (list.Count == 0)
+            {
+                if (!string.IsNullOrEmpty(note)) SetStatus(note);
+                return;
+            }
+            DeleteBlueprints(list, note);
             foreach (var e in list) _dupTicked.Remove(e.Path);
         }
 
@@ -87,17 +105,14 @@ namespace SEBlueprintOrganizer
             dq = dq ?? "";
             foreach (var g in _rootDups)
             {
-                var members = g.Older.Where(r => r != null && r.E != null && _dupFilters.Folder.Passes(DupFilters.FolderOf(r.E.RelPath))).ToList();
-                var hit = dq.Length == 0 || TabSearch.Matches(dq, g.Name);
-                if (!hit) members = members.Where(r => TabSearch.Matches(dq, r.E.Name, r.E.RelPath, g.Name, r.Reason, r.Flag)).ToList();
-                if (_dupFilters.SelectedOnly) members = members.Where(r => _dupTicked.Contains(r.E.Path)).ToList();
+                var members = RootDupGroups.Visible(g, dq, _dupFilters.Folder, _dupFilters.SelectedOnly, _dupTicked);
                 if (members.Count == 0) continue;
                 var collapsed = dq.Length == 0 && _dupCollapsed.Contains(g.CollapseKey);
                 var why = "possible duplicates  ·  box: select the older copies  ·  Kill all older copies in this family keeps the newest and the most complete";
                 var hr = new DataGridViewRow();
-                hr.CreateCells(_dupGrid, ToCheck(RootDupHeaderState(g, _dupTicked)),
-                    (collapsed ? "▸ " : "▾ ") + g.Name + "   " + Plural.N(g.Older.Count, "older copy", "older copies") + (collapsed ? "  · collapsed" : ""),
-                    "", g.Older.Where(r => r != null && r.E != null).Sum(r => r.E.Blocks).ToString("N0"), "", "", "older copies", why);
+                hr.CreateCells(_dupGrid, ToCheck(RootDupHeaderState(members, _dupTicked)),
+                    (collapsed ? "▸ " : "▾ ") + g.Name + "   " + Plural.N(members.Count, "older copy", "older copies") + (collapsed ? "  · collapsed" : ""),
+                    "", members.Where(r => r != null && r.E != null).Sum(r => r.E.Blocks).ToString("N0"), "", "", "older copies", why);
                 hr.Tag = g;
                 rows.Add(hr);
                 if (collapsed) continue;

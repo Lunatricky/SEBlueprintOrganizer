@@ -1359,13 +1359,17 @@ namespace SEBlueprintOrganizer
                 s => SetStatus("Snapshot " + s.ArchiveName + " (" + FmtSize(s.PackedBytes) + ")"));
         }
 
-        internal void DeleteBlueprints(List<BpEntry> list)
+        internal void DeleteBlueprints(List<BpEntry> list) { DeleteBlueprints(list, null); }
+
+        /// <param name="note">v18 O: extra confirm line, for copies Kill all left for the user to check. Null for an ordinary kill.</param>
+        internal void DeleteBlueprints(List<BpEntry> list, string note)
         {
-            if (list.Count == 0) return;
+            if (list == null || list.Count == 0) return;
             var names = string.Join("\n", list.Take(12).Select(e => "  " + e.RelPath)) + (list.Count > 12 ? "\n  … and " + (list.Count - 12) + " more" : "");
+            var msg = "Kill " + Plural.N(list.Count, "blueprint") + "? They'll be deleted.\n\n" + names + "\n\nEach one is snapshotted into the recycle bin (Blueprints\\.history\\.bin) first: restorable from the History tab for " + HistoryStore.BinDays + " days, then purged. There are no other guards.";
+            if (!string.IsNullOrEmpty(note)) msg += "\n\n" + note;
             if (Environment.GetEnvironmentVariable("BPO_NO_PROMPT") != "1" &&   // test only (the GUI-shot checks): no confirmation dialog
-                !ChoiceDialog.YesCancel(this, "Kill " + Plural.N(list.Count, "blueprint") + "? They'll be deleted.\n\n" + names + "\n\nEach one is snapshotted into the recycle bin (Blueprints\\.history\\.bin) first: restorable from the History tab for " + HistoryStore.BinDays + " days, then purged. There are no other guards.",
-                AppTitle, true, "Kill")) return;
+                !ChoiceDialog.YesCancel(this, msg, AppTitle, true, "Kill")) return;
             var stop = BeginBatch();
             Bg("Killing " + Plural.N(list.Count, "blueprint"), () =>
             {
