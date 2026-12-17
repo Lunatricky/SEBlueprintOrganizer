@@ -333,7 +333,7 @@ Recipes (recipe.json next to a project's blueprint-organizer.json):
                             Console.WriteLine("#" + k + "  " + (x.Existing != null ? "add to family \"" + x.Existing + "\"" : "new family \"" + x.Name + "\"") + "   " + Plural.N(x.Members.Count, "blueprint") +
                                 (x.Selected ? "" : "   (starts unselected)") + (x.Warning != null ? "   ! " + x.Warning : ""));
                             foreach (var m in x.Members)
-                                Console.WriteLine("      " + (x.Selected && m.Selected ? "[x] " : "[ ] ") + m.E.RelPath + "   " + (string.IsNullOrEmpty(m.E.GridSize) ? "?" : m.E.GridSize) + ", " + m.E.Blocks.ToString("N0") + " blocks");
+                                Console.WriteLine("      " + (x.Selected && m.Selected ? "[x] " : "[ ] ") + m.E.RelPath + "   " + (string.IsNullOrEmpty(m.E.GridSize) ? "?" : m.E.GridSize) + " " + (GridKind.IsStation(m.E) == true ? "station" : "ship") + ", " + m.E.Blocks.ToString("N0") + " blocks");
                         }
                         var inFam = idx.Entries.Count(e => e != null && !string.IsNullOrWhiteSpace(e.UserFamily));
                         var dec = p.S.FamilySuggestDeclined == null ? 0 : p.S.FamilySuggestDeclined.Count;

@@ -26,14 +26,14 @@ namespace SEBlueprintOrganizer
         {
             _props = props ?? new List<ProposedFamily>();
             Name = "SuggestedFamiliesDialog";
-            Dlg.Sizable(this, 1000, 640);
+            Dlg.Sizable(this, 900, 600);   // fits over a half-screen main window; the size is remembered
             MinimizeBox = false;
             Text = "Suggested families";
             var top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Theme.Bg };
             top.Controls.Add(Dlg.Title("Suggested families"));
             top.Controls.Add(Dlg.Note("Blueprints that share a name and are in no family yet. Everything is selected: clear what should not become a family, then Create selected. " +
                 "A family keeps related builds together; its members are never offered as near or possible copies. Nothing is created or merged on its own, and what you leave " +
-                "unselected is not suggested again. You can change a family's name in its row.", null, 940));
+                "unselected is not suggested again. You can change a family's name in its row.", null, 860));
             var bar = new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = Theme.Bg, Margin = new Padding(0, 4, 0, 0) };
             var all = Theme.Button("Select all"); all.AccessibleName = "Select all";
             all.Click += (o, e) => { foreach (var p in _props) { p.Selected = true; foreach (var m in p.Members) m.Selected = true; } Fill(); };
@@ -52,12 +52,12 @@ namespace SEBlueprintOrganizer
             _g.MultiSelect = true;
             _g.ReadOnly = false;
             _g.Columns.Add(new DataGridViewCheckBoxColumn { Name = "tick", HeaderText = "Select", Width = 56, ReadOnly = true });
-            OrganizerForm.AddCol(_g, "name", "Family / blueprint", 300, fill: true);
+            OrganizerForm.AddCol(_g, "name", "Family / blueprint", 260, fill: true);
             OrganizerForm.AddCol(_g, "folder", "Folder", 170);
-            OrganizerForm.AddCol(_g, "grid", "Grid", 90);
+            OrganizerForm.AddCol(_g, "grid", "Grid", 110);
             OrganizerForm.AddCol(_g, "blocks", "Blocks", 70, DataGridViewContentAlignment.MiddleRight);
             OrganizerForm.AddCol(_g, "changed", "Changed", 120);
-            OrganizerForm.AddCol(_g, "note", "Note", 260);
+            OrganizerForm.AddCol(_g, "note", "Note", 220);
             foreach (DataGridViewColumn c in _g.Columns) { c.SortMode = DataGridViewColumnSortMode.NotSortable; if (c.Name != "name") c.ReadOnly = true; }
             _g.CellMouseClick += (o, e) =>
             {
@@ -154,7 +154,7 @@ namespace SEBlueprintOrganizer
                     foreach (var m in p.Members)
                     {
                         var e = m.E;
-                        var j = _g.Rows.Add(m.Selected, "      " + e.Name, FolderOf(e), e.GridSize ?? "", e.Blocks.ToString("N0"), e.Changed.ToString("yyyy-MM-dd HH:mm"), "");
+                        var j = _g.Rows.Add(m.Selected, "      " + e.Name, FolderOf(e), KindOf(e), e.Blocks.ToString("N0"), e.Changed.ToString("yyyy-MM-dd HH:mm"), "");
                         _g.Rows[j].Tag = m; _g.Rows[j].Cells["name"].ReadOnly = true;
                     }
                 }
@@ -166,6 +166,13 @@ namespace SEBlueprintOrganizer
             _sum.Text = _props.Count == 0 ? "" : Plural.N(_props.Count, "suggestion") + " · " + fams + " selected (" + Plural.N(bps, "blueprint") + ")";
             _create.Text = fams == 0 ? "Create selected" : "Create selected (" + fams + ")";
             _create.Enabled = fams > 0;
+        }
+
+        /// <summary>v17: "Large ship", "Small station" (grid size and station / ship split a family).</summary>
+        static string KindOf(BpEntry e)
+        {
+            var s = GridKind.IsStation(e);
+            return ((e.GridSize ?? "") + " " + (s == true ? "station" : s == false ? "ship" : "")).Trim();
         }
 
         static string FolderOf(BpEntry e)

@@ -102,6 +102,7 @@ namespace SEBlueprintOrganizer.Core.Tests
                 new KeyValuePair<string, Action>("v15 UI places", UiPlaceTests),
                 new KeyValuePair<string, Action>("v16 popup placement + flash rule", PopupRuleTests),
                 new KeyValuePair<string, Action>("v17 suggested families + one-click add", FamilyProposalTests),
+                new KeyValuePair<string, Action>("v17 family name rules", FamilyNameRuleTests),
                 new KeyValuePair<string, Action>("v13 FamilySnapshots", FamilySnapshotTests),
                 new KeyValuePair<string, Action>("v13 FamilyMigration", FamilyMigrationTests),
             };

@@ -43,19 +43,11 @@ namespace SEBlueprintOrganizer.Core
     /// </summary>
     public static class FamilyProposals
     {
-        static readonly Regex Spaces = new Regex(@"\s+", RegexOptions.Compiled);
-        static readonly Regex TrailingNumber = new Regex(@"\s+\d+$", RegexOptions.Compiled);
-
-        /// <summary>The name cleaned for display: underscores to spaces, single spaces, a trailing number dropped ("carrier_2" -> "carrier"). Case is kept.</summary>
-        public static string Clean(string name)
-        {
-            var s = Spaces.Replace((name ?? "").Replace('_', ' '), " ").Trim();
-            var t = TrailingNumber.Replace(s, "").Trim();
-            return t.Length > 0 ? t : s;
-        }
+        /// <summary>The name for display with the v17 name rules (<see cref="FamilyNames.Clean"/>). Case is kept.</summary>
+        public static string Clean(string name) { return FamilyNames.Clean(name); }
 
         /// <summary>The stem two names must share to be suggested together: <see cref="Clean"/>, lower case.</summary>
-        public static string Stem(string name) { return Clean(name).ToLowerInvariant(); }
+        public static string Stem(string name) { return FamilyNames.Stem(name); }
 
         /// <summary>How a blueprint is remembered in the declined list: its folder below Blueprints\local, lower case, forward slashes.</summary>
         public static string DeclineKey(BpEntry e)
@@ -75,8 +67,11 @@ namespace SEBlueprintOrganizer.Core
             return new HashSet<string>((declined ?? new string[0]).Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Replace('\\', '/').Trim('/').ToLowerInvariant()), StringComparer.OrdinalIgnoreCase);
         }
 
-        /// <summary>The existing families whose name, or a member's name, has the same stem as the blueprint's (not the one it is in).</summary>
-        public static List<UserFamily> Matching(BpEntry e, IList<UserFamily> fams)
+        /// <summary>
+        /// The existing families whose name, or a member's name, has the same stem as the blueprint's (not the one it is in), and that hold a build of the
+        /// same kind: a different grid size, or a station against a ship, is a different family even with the same name.
+        /// </summary>
+        public static List<UserFamily> Matching(BpEntry e, IList<UserFamily> fams, Func<BpEntry, bool?> isStation = null)
         {
             var res = new List<UserFamily>();
             if (e == null || fams == null) return res;
@@ -85,19 +80,36 @@ namespace SEBlueprintOrganizer.Core
             foreach (var f in fams)
             {
                 if (f.Contains(e) || (e.UserFamily != null && string.Equals(f.Name, e.UserFamily.Trim(), StringComparison.OrdinalIgnoreCase))) continue;
-                if (Stem(f.Name) == stem || f.Members.Any(m => Stem(m.Name) == stem)) res.Add(f);
+                if (!(Stem(f.Name) == stem || f.Members.Any(m => Stem(m.Name) == stem))) continue;
+                if (f.Members.Count > 0 && !f.Members.Any(m => SameKind(e, m, isStation))) continue;
+                res.Add(f);
             }
             return res;
         }
+
+        static string Grid(BpEntry e) { return string.IsNullOrEmpty(e.GridSize) ? "" : e.GridSize; }
+
+        /// <summary>The same grid size (unknown matches anything) and both stations or both ships (unknown matches anything).</summary>
+        public static bool SameKind(BpEntry a, BpEntry b, Func<BpEntry, bool?> isStation = null)
+        {
+            var ga = Grid(a); var gb = Grid(b);
+            if (ga.Length > 0 && gb.Length > 0 && !string.Equals(ga, gb, StringComparison.OrdinalIgnoreCase)) return false;
+            var st = isStation ?? GridKind.IsStation;
+            var sa = st(a); if (sa == null) return true;
+            var sb = st(b); return sb == null || sa == sb;
+        }
+
+        /// <summary>v17: a block count difference of this factor or more inside one suggestion: still suggested, with a warning and unselected.</summary>
+        public const int BlockFactor = 5;
 
         /// <summary>
         /// The family of the one-click "Add to &lt;Family&gt;" for a blueprint: the only existing family its stem matches. Null when it matches none or
         /// several (then the Add to family… picker lists the matching ones first), when it is in a family already, or when the user declined it.
         /// </summary>
-        public static UserFamily OneClick(BpEntry e, IList<UserFamily> fams, ICollection<string> declined = null)
+        public static UserFamily OneClick(BpEntry e, IList<UserFamily> fams, ICollection<string> declined = null, Func<BpEntry, bool?> isStation = null)
         {
             if (e == null || e.Error != null || !string.IsNullOrWhiteSpace(e.UserFamily) || IsDeclined(e, declined)) return null;
-            var m = Matching(e, fams);
+            var m = Matching(e, fams, isStation);
             return m.Count == 1 ? m[0] : null;
         }
 
@@ -132,9 +144,14 @@ namespace SEBlueprintOrganizer.Core
             return (list ?? new BpEntry[0]).SelectMany(e => Matching(e, fams)).Select(f => f.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count();
         }
 
-        /// <summary>The suggestions for a library (see the class summary). Sorted by name.</summary>
-        public static List<ProposedFamily> Build(IEnumerable<BpEntry> entries, IEnumerable<string> declined)
+        /// <summary>
+        /// The suggestions for a library (see the class summary). Blueprints with the same stem but a different grid size, or a station and a ship, are
+        /// separate suggestions (the name says which: "Carrier (small grid)", "Carrier (station)"). A suggestion whose block counts differ
+        /// <see cref="BlockFactor"/> times or more is listed with a warning and starts unselected. Sorted by name.
+        /// </summary>
+        public static List<ProposedFamily> Build(IEnumerable<BpEntry> entries, IEnumerable<string> declined, Func<BpEntry, bool?> isStation = null)
         {
+            var st = isStation ?? GridKind.IsStation;
             var all = (entries ?? new BpEntry[0]).Where(e => e != null).ToList();
             var fams = UserFamilies.Build(all);
             var no = Set(declined);
@@ -142,27 +159,48 @@ namespace SEBlueprintOrganizer.Core
             var res = new List<ProposedFamily>();
             foreach (var g in free.GroupBy(e => Stem(e.Name)))
             {
-                var members = g.OrderByDescending(e => e.SbcTicks).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase).ToList();
-                var match = fams.Where(f => Stem(f.Name) == g.Key || f.Members.Any(m => Stem(m.Name) == g.Key)).ToList();
-                if (match.Count > 1) continue;   // several families share the stem: the user picks (Add to family…), never a suggestion
-                var p = new ProposedFamily { Key = g.Key, Members = members.Select(e => new ProposedMember { E = e }).ToList() };
-                if (match.Count == 1) { p.Existing = match[0].Name; p.Name = match[0].Name; }
-                else
+                var stemFams = fams.Where(f => Stem(f.Name) == g.Key || f.Members.Any(m => Stem(m.Name) == g.Key)).ToList();
+                if (g.Count() < 2 && stemFams.Count == 0) continue;   // a lone blueprint only joins an existing family
+                // the kinds: grid size and station / ship (read only for names that could make a suggestion)
+                var kinds = g.GroupBy(e => Grid(e).ToLowerInvariant() + "|" + KindText(st(e))).ToList();
+                var gridsDiffer = kinds.Select(k => k.Key.Split('|')[0]).Distinct().Count() > 1;
+                var kindDiffer = kinds.Select(k => k.Key.Split('|')[1]).Distinct().Count() > 1;
+                foreach (var k in kinds)
                 {
-                    if (members.Count < 2) continue;
-                    p.Name = NameFor(members);
+                    var members = k.OrderByDescending(e => e.SbcTicks).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase).ToList();
+                    var match = stemFams.Where(f => f.Members.Count == 0 || f.Members.Any(m => SameKind(members[0], m, st))).ToList();
+                    if (match.Count > 1) continue;   // several families share the stem: the user picks (Add to family…), never a suggestion
+                    var p = new ProposedFamily { Key = g.Key, Members = members.Select(e => new ProposedMember { E = e }).ToList() };
+                    if (match.Count == 1) { p.Existing = match[0].Name; p.Name = match[0].Name; }
+                    else
+                    {
+                        if (members.Count < 2) continue;
+                        var q = new List<string>();
+                        var grid = Grid(members[0]);
+                        if (gridsDiffer) q.Add(grid.Length == 0 ? "grid size unknown" : grid.ToLowerInvariant() + " grid");
+                        if (kindDiffer) { var s = st(members[0]); q.Add(s == true ? "station" : s == false ? "ship" : "station or ship unknown"); }
+                        p.Name = NameFor(members) + (q.Count > 0 ? " (" + string.Join(", ", q) + ")" : "");
+                    }
+                    var counts = p.Members.Select(m => m.E.Blocks).Where(b => b > 0).ToList();
+                    if (counts.Count >= 2 && counts.Max() >= (long)BlockFactor * counts.Min())
+                    {
+                        p.Warning = "block counts differ " + BlockFactor + "x or more (" + counts.Min().ToString("N0") + " to " + counts.Max().ToString("N0") + "): check before you select it";
+                        p.Selected = false; foreach (var m in p.Members) m.Selected = false;
+                    }
+                    res.Add(p);
                 }
-                res.Add(p);
             }
             return res.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ThenBy(p => p.Key, StringComparer.Ordinal).ToList();
         }
+
+        static string KindText(bool? station) { return station == true ? "station" : station == false ? "ship" : "?"; }
 
         /// <summary>The name offered for a new family: the cleaned name most members share (then the newest member's).</summary>
         public static string NameFor(IList<BpEntry> newestFirst)
         {
             var names = newestFirst.Select(e => Clean(e.Name)).ToList();
             return names.Select((n, i) => new { n, i }).GroupBy(x => x.n, StringComparer.Ordinal)
-                .OrderByDescending(g => g.Count()).ThenBy(g => g.Min(x => x.i)).First().Key;
+                .OrderByDescending(g => g.Count()).ThenByDescending(g => g.Key.Any(char.IsUpper)).ThenBy(g => g.Min(x => x.i)).First().Key;   // most shared, then written with capitals, then newest
         }
 
         /// <summary>The blueprints to remember as declined after Create selected: every member left unselected (all members of an unselected suggestion).</summary>

@@ -744,14 +744,14 @@ if (Test-Path $srcDir) {
 # fixtures: copies of a sandbox blueprint under Fam17 (removed again at the end; no snapshot is taken, so later counts stay the same)
 $f17 = "$local\Fam17"
 New-Item -ItemType Directory $f17 -Force | Out-Null
-foreach ($n in 'Corvette', 'corvette_2', 'Corvette Escort', 'Frigate', 'Frigate 2') { Copy-Item "$local\Ships\Bushy v2test" "$f17\$n" -Recurse; Remove-Item "$f17\$n\bpo-notes.json" -ErrorAction SilentlyContinue }
+foreach ($n in 'Corvette', 'corvette_2', 'Corvette v3 fixed', 'Corvette Escort', 'Frigate', 'Frigate 2') { Copy-Item "$local\Ships\Bushy v2test" "$f17\$n" -Recurse; Remove-Item "$f17\$n\bpo-notes.json" -ErrorAction SilentlyContinue }
 $r = Run @('family', 'propose', '--name', 'corvette')
-Check "v17 family propose: Corvette and corvette_2 are one suggested family, Corvette Escort is not in it; read only" ($r.Code -eq 0 -and $r.Out -match 'new family "Corvette"\s+2 blueprints' -and $r.Out -notmatch 'Corvette Escort' -and $r.Out -match 'Read only: nothing was created' -and -not (Test-Path "$f17\Corvette\bpo-notes.json")) $r.Out
+Check "v17 family propose: Corvette, corvette_2 and Corvette v3 fixed are one suggested family (name rules), Corvette Escort is not in it; read only" ($r.Code -eq 0 -and $r.Out -match 'new family "Corvette"\s+3 blueprints' -and $r.Out -notmatch 'Corvette Escort' -and $r.Out -match 'Read only: nothing was created' -and -not (Test-Path "$f17\Corvette\bpo-notes.json")) $r.Out
 Set-Content "$f17\Corvette\bpo-notes.json" '{ "userFamily": "Corvette line" }' -Encoding UTF8
 $r = Run @('family', 'candidates', 'Fam17/corvette_2')
 Check "v17 one-click: corvette_2 matches exactly one family (Corvette line)" ($r.Code -eq 0 -and $r.Out -match 'One-click: Add to Corvette line') $r.Out
 $r = Run @('family', 'propose', '--name', 'corvette')
-Check "v17 family propose: corvette_2 is offered for the existing family; the member itself is never suggested" ($r.Code -eq 0 -and $r.Out -match 'add to family "Corvette line"\s+1 blueprint' -and $r.Out -notmatch 'Fam17/Corvette\s') $r.Out
+Check "v17 family propose: corvette_2 and Corvette v3 fixed are offered for the existing family; the member itself is never suggested" ($r.Code -eq 0 -and $r.Out -match 'add to family "Corvette line"\s+2 blueprints' -and $r.Out -notmatch 'Fam17/Corvette\s{3}') $r.Out
 Set-Content "$f17\Frigate\bpo-notes.json" '{ "userFamily": "Corvette line" }' -Encoding UTF8
 $r = Run @('family', 'candidates', 'Fam17/Frigate 2')
 Check "v17 one-click: a name that matches one family through a member (Frigate) still gets it" ($r.Code -eq 0 -and $r.Out -match 'One-click: Add to Corvette line') $r.Out

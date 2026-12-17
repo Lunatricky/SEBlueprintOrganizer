@@ -79,5 +79,54 @@ namespace SEBlueprintOrganizer.Core.Tests
             Eq("v17 settings: nothing new the second time", 0, s.DeclineFamilySuggestions(new[] { "ships/b" }));
             Eq("v17 settings: not shown yet by default", false, s.FamilySuggestShown);
         }
+
+        /// <summary>v17 commit B: the name rules (version marks, work words, dates, repeatedly; middle / extra words keep names apart) and the kind splits.</summary>
+        static void FamilyNameRuleTests()
+        {
+            var same = new[] { "Carrier", "carrier_2", "Carrier v3 fixed", "Carrier  V2.1", "Carrier Mk2", "Carrier MkII", "Carrier Mk 3", "Carrier (1)", "Carrier - Copy", "Carrier - Copy (2)",
+                               "Carrier old", "Carrier NEW", "Carrier final", "Carrier WIP", "carrier_backup", "Carrier 2024-05-01", "Carrier 2023.12", "Carrier 01-05-2024", "Carrier_20240501",
+                               "Carrier backup 2023.12.24 v2", "Carrier v2 final (3)", "Carrier-2", "CARRIER 1.5" };
+            foreach (var n in same) Eq("v17 name rule: \"" + n + "\" is Carrier", "carrier", FamilyNames.Stem(n));
+            var apart = new[] { "Carrier Escort", "Heavy Carrier", "Carrier Escort v2", "Carrier Mini", "New Carrier", "Old Carrier" };
+            foreach (var n in apart) Check("v17 name rule: \"" + n + "\" is not Carrier", FamilyNames.Stem(n) != "carrier", FamilyNames.Stem(n));
+            Eq("v17 name rule: a middle word stays (Carrier Escort v2)", "carrier escort", FamilyNames.Stem("Carrier Escort v2"));
+            Eq("v17 name rule: a number glued to a word stays", "f35", FamilyNames.Stem("F35"));
+            Eq("v17 name rule: never stripped to nothing (Mk2)", "mk2", FamilyNames.Stem("Mk2"));
+            Eq("v17 name rule: a name that is only a date keeps its first part", "2024", FamilyNames.Stem("2024-05-01"));
+            Eq("v17 name rule: display keeps the case", "Heavy Carrier", FamilyNames.Clean("Heavy_Carrier v3 fixed"));
+            Eq("v17 name rule: words like 'Copter' are not 'Copy'", "carrier copter", FamilyNames.Stem("Carrier Copter"));
+            Eq("v17 name rule: a lone v is a word, not a version (v needs a number)", "rover v", FamilyNames.Stem("Rover v"));
+
+            // kinds: grid size and station / ship split a stem; 5x block counts warn and start unselected
+            var st = new Dictionary<string, bool?>();
+            Func<BpEntry, bool?> isSt = e => { bool? v; return st.TryGetValue(e.Name, out v) ? v : false; };
+            var l1 = Bp17("Ships/Carrier", 500, null, "Large", 900); var l2 = Bp17("Ships/Carrier v3 fixed", 400, null, "Large", 950);
+            var s1 = Bp17("Ships/Carrier_small", 300, null, "Small", 200); s1.Name = "carrier 2"; var s2 = Bp17("Ships/carrier small 3", 200, null, "Small", 210); s2.Name = "Carrier old";
+            var props = FamilyProposals.Build(new List<BpEntry> { l1, l2, s1, s2 }, null, isSt);
+            Eq("v17 kinds: large and small grid are two suggestions, named by grid", "Carrier (large grid)|Carrier (small grid)", string.Join("|", props.Select(p => p.Name)));
+            var b1 = Bp17("Bases/Outpost", 500, null, "Large", 3000); var b2 = Bp17("Bases/Outpost v2", 400, null, "Large", 3100); var b3 = Bp17("Ships/Outpost 3", 300, null, "Large", 2900);
+            st["Outpost"] = true; st["Outpost v2"] = true;
+            props = FamilyProposals.Build(new List<BpEntry> { b1, b2, b3 }, null, isSt);
+            Eq("v17 kinds: a station and a ship with the same name are not one family (the lone ship is not suggested)", "Outpost (station):2", string.Join("|", props.Select(p => p.Name + ":" + p.Members.Count)));
+            var big = Bp17("Ships/Frigate", 500, null, "Large", 4000); var tiny = Bp17("Ships/Frigate 2", 400, null, "Large", 700);
+            props = FamilyProposals.Build(new List<BpEntry> { big, tiny }, null, isSt);
+            Eq("v17 5x blocks: still suggested", 1, props.Count);
+            Eq("v17 5x blocks: unselected, with a warning", true, !props[0].Selected && props[0].Members.All(m => !m.Selected) && props[0].Warning != null && props[0].Warning.Contains("5x"));
+            tiny.Blocks = 801;
+            Eq("v17 under 5x: selected, no warning", true, FamilyProposals.Build(new List<BpEntry> { big, tiny }, null, isSt)[0].Selected);
+
+            // one-click and existing families respect the kind; two matching families -> picker, not one-click
+            var fam = Bp17("Ships/Lancer", 100, "Lancer line", "Large");
+            var cand = Bp17("Ships/Lancer v4 final", 200, null, "Small");
+            var fams = UserFamilies.Build(new List<BpEntry> { fam, cand });
+            Eq("v17 one-click: a small-grid Lancer does not join a large-grid family", null, FamilyProposals.OneClick(cand, fams, null, isSt));
+            cand.GridSize = "Large";
+            Eq("v17 one-click: the large-grid Lancer v4 final joins it", "Lancer line", FamilyProposals.OneClick(cand, fams, null, isSt).Name);
+            var fam2 = Bp17("Ships/Lancer_old", 90, "Lancer prototypes", "Large");
+            var fams2 = UserFamilies.Build(new List<BpEntry> { fam, fam2, cand });
+            Eq("v17 a copy matching two families: no one-click", null, FamilyProposals.OneClick(cand, fams2, null, isSt));
+            Eq("v17 a copy matching two families: both listed first in the picker", "Lancer line|Lancer prototypes", string.Join("|", FamilyProposals.PickerOrder(new[] { cand }, fams2).Take(2)));
+        }
+
     }
 }
