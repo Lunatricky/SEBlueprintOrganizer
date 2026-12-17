@@ -32,6 +32,7 @@ v13 user-made FAMILIES (related but different builds; members are never offered 
   bpo family remove <blueprint> [<blueprint>...] [--dry-run]                take out of its family
   bpo family candidates <blueprint>     the families it could join, best first (best-matching member; then more builds, then newest), and its one-click family
   bpo family propose [--name TEXT]      Suggested families (read only): blueprints in no family that share a name, as families to create
+  bpo family plan [--name TEXT]         Guided cleanup plan (read only): one family per root, keepers, possible duplicates and grid-id matches. Writes nothing
   bpo family rules                      the Family rules lists in use (words to ignore, words that split, names kept together)
   bpo family migrate-declines [--dry-run]  move declined suggestions kept in settings.json (first v17 builds) into the notes files
   bpo family migrate [--as-family B[,B]] [--as-copies B[,B]] [--bin] [--apply]
@@ -222,6 +223,75 @@ Recipes (recipe.json next to a project's blueprint-organizer.json):
             Console.WriteLine(plan.Summary);
         }
 
+        /// <summary>v18: the guided-cleanup plan. Read only: no family, no notes file and no blueprint is written.</summary>
+        static int FamilyPlan(BlueprintIndex idx, Pusher p, Args a)
+        {
+            foreach (var e in idx.Entries)
+            {
+                if (e == null || e.Error != null || e.CoreIdsV == CoreGrids.Version || string.IsNullOrEmpty(e.Path)) continue;
+                var read = BlueprintIndex.Parse(e.Path);
+                if (read.Error != null) continue;
+                e.CoreGridIds = read.CoreGridIds; e.LooseGridIds = read.LooseGridIds; e.MainGridId = read.MainGridId; e.CoreIdsV = read.CoreIdsV;
+            }
+            var plan = RootFamilies.Build(idx.Entries, RootRules.From(p.S));
+            var q = a.Get("--name");
+            var fams = plan.Families.Where(f => f.Suggested && PlanMatch(f, q)).ToList();
+            int k = 0;
+            foreach (var f in fams)
+            {
+                k++;
+                var head = "#" + k + "  family \"" + f.Name + "\"   root " + f.Root + "   round " + f.Round + "   " + Plural.N(f.Count, "blueprint");
+                if (f.Wide) head += "   wide";
+                if (!string.IsNullOrEmpty(f.Existing)) head += "   offered to \"" + f.Existing + "\"";
+                if (!string.IsNullOrEmpty(f.Note)) head += "   ! " + f.Note;
+                Console.WriteLine(head);
+                foreach (var row in f.Rows.Concat(f.AlsoRows)) Console.WriteLine("    " + PlanLine(row));
+            }
+            Console.WriteLine(Plural.N(fams.Count, "family", "families") + ". Read only: nothing was written.");
+            PrintIdLines("Same build: ", plan.IdGroups.Where(g => g.SameBuild && IdHit(g, q)));
+            PrintIdLines("Docked grid: ", plan.IdGroups.Where(g => !g.SameBuild && IdHit(g, q)));
+            return 0;
+        }
+
+        static bool PlanMatch(RootFamily f, string q)
+        {
+            if (string.IsNullOrEmpty(q)) return true;
+            if (f.Name.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0 || f.Root.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            if (!string.IsNullOrEmpty(f.Existing) && f.Existing.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            // Primary rows only. A secondary "also in this family" row must not pull that other family in
+            // (Mini Rover also contains the root rover, and --name "Mini Rover" is not the Rover family).
+            return f.Rows.Any(r => r.E != null && ((r.E.Name ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0 || (r.E.RelPath ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0));
+        }
+
+        static bool IdHit(RootIdGroup g, string q)
+        {
+            if (string.IsNullOrEmpty(q)) return true;
+            return g.Members.Any(e => e != null && ((e.Name ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0 || (e.RelPath ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0));
+        }
+
+        static void PrintIdLines(string label, IEnumerable<RootIdGroup> groups)
+        {
+            var list = groups.ToList();
+            if (list.Count == 0) { Console.WriteLine(label + "none"); return; }
+            foreach (var g in list)
+            {
+                var names = g.Members.Where(e => e != null).Select(e => string.IsNullOrEmpty(e.RelPath) ? e.Name : e.RelPath).OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToArray();
+                Console.WriteLine(label + string.Join(", ", names));
+            }
+        }
+
+        static string PlanLine(RootRow row)
+        {
+            var e = row.E;
+            var rel = e == null ? "?" : (string.IsNullOrEmpty(e.RelPath) ? e.Name : e.RelPath);
+            var variant = string.IsNullOrEmpty(row.Variant) ? "plain" : row.Variant;
+            var s = (row.Selected ? "[x] " : "[ ] ") + rel + "   " + variant + "   " + row.Status + "   " + row.Reason;
+            if (!string.IsNullOrEmpty(row.Flag)) s += "   ! " + row.Flag;
+            if (!string.IsNullOrEmpty(row.Also)) s += "   " + row.Also;
+            if (!string.IsNullOrEmpty(row.IdNote)) s += "   id: " + row.IdNote;
+            return s;
+        }
+
         static int FamilyCmd(Pusher p, Args a)
         {
             var sub = a.Pos.Count > 0 ? a.Pos[0].ToLowerInvariant() : "list";
@@ -346,6 +416,7 @@ Recipes (recipe.json next to a project's blueprint-organizer.json):
                         Console.WriteLine(Plural.N(n, "notes file") + " written (each snapshotted first)" + (dropped > 0 ? ", " + Plural.N(dropped, "folder") + " no longer in the library dropped" : "") + "; settings.json lists no declined suggestions any more.");
                         return 0;
                     }
+                case "plan": return FamilyPlan(idx, p, a);
                 case "propose":
                     {
                         // v17: read only: the Suggested families the window would show (Create selected in the window is what creates them)
@@ -447,7 +518,7 @@ Recipes (recipe.json next to a project's blueprint-organizer.json):
                         Console.WriteLine("Deleted " + Plural.N(done.Count, "blueprint") + "; snapshots " + string.Join(", ", done.Select(d => d.SnapshotId)) + ". Undo with: bpo deleted restore <name>");
                         return 0;
                     }
-                default: Console.Error.WriteLine("Unknown family command '" + sub + "'. Use list, show, canonical, tag, keep-newest, keep or delete-older."); return 1;
+                default: Console.Error.WriteLine("Unknown family command '" + sub + "'. Use list, show, canonical, tag, plan, keep-newest, keep or delete-older."); return 1;
             }
         }
 

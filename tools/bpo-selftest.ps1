@@ -864,6 +864,115 @@ WriteBp9 "$local\Near\Old date" 7201 (7301..7310)
 $r = Run @('list', '--name', 'Old date')
 Check "v13 Created date: the older bp.sbc modified time wins over a new folder" ($r.Code -eq 0 -and $r.Out -match 'Old date\s+2020-03-04 05:06') $r.Out
 
+# ---------------- v18: guided cleanup plan (read only). Synthetic bp.sbc only, removed at the end. ----------------
+function Write-V18Bp($dir, $grids, $when) {
+  [IO.Directory]::CreateDirectory($dir) | Out-Null
+  $sbXml = New-Object System.Text.StringBuilder
+  foreach ($g in $grids) {
+    $blocks = New-Object System.Text.StringBuilder
+    $n = [int]$g.Blocks; if ($n -lt 1) { $n = 1 }
+    $b0 = [int]$g.Block0
+    for ($i = 0; $i -lt $n; $i++) {
+      $id = $b0 + $i
+      $extra = ''
+      if ($i -eq 0 -and $g.Top) { $extra += "<TopBlockId>$($g.Top)</TopBlockId>" }
+      if ($i -eq 0 -and $g.Conn) { $extra += "<ConnectedEntityId>$($g.Conn)</ConnectedEntityId>" }
+      [void]$blocks.Append(("<MyObjectBuilder_CubeBlock xsi:type=`"MyObjectBuilder_CubeBlock`"><SubtypeName>LargeBlockArmorBlock</SubtypeName><EntityId>{0}</EntityId>{1}<Min x=`"{0}`" y=`"0`" z=`"0`" /><BlockOrientation Forward=`"Forward`" Up=`"Up`" /><ColorMaskHSV x=`"0`" y=`"0`" z=`"0`" /></MyObjectBuilder_CubeBlock>" -f $id, $extra))
+    }
+    $gname = [System.Security.SecurityElement]::Escape([string]$g.Name)
+    [void]$sbXml.Append("<CubeGrid><SubtypeName /><EntityId>$($g.Id)</EntityId><GridSizeEnum>Large</GridSizeEnum><CubeBlocks>$($blocks.ToString())</CubeBlocks><DisplayName>$gname</DisplayName></CubeGrid>")
+  }
+  $leaf = [IO.Path]::GetFileName($dir.TrimEnd('\'))
+  $esc = [System.Security.SecurityElement]::Escape($leaf)
+  $x9 = "<?xml version=`"1.0`"?>`r`n<Definitions xmlns:xsd=`"http://www.w3.org/2001/XMLSchema`" xmlns:xsi=`"http://www.w3.org/2001/XMLSchema-instance`"><ShipBlueprints><ShipBlueprint xsi:type=`"MyObjectBuilder_ShipBlueprintDefinition`"><Id Type=`"MyObjectBuilder_ShipBlueprintDefinition`" Subtype=`"$esc`" /><DisplayName>Morto</DisplayName><CubeGrids>$($sbXml.ToString())</CubeGrids></ShipBlueprint></ShipBlueprints></Definitions>"
+  $sbc = Join-Path $dir 'bp.sbc'
+  [IO.File]::WriteAllText($sbc, $x9, (New-Object Text.UTF8Encoding $false))
+  if ($when) { (Get-Item -LiteralPath $sbc).LastWriteTimeUtc = [datetime]::SpecifyKind([datetime]$when, 'Utc') }
+}
+function Write-V18One($name, $id, $block0) {
+  Write-V18Bp (Join-Path $f18 $name) @(@{ Id = $id; Name = 'g'; Blocks = 1; Block0 = $block0 })
+}
+$f18 = Join-Path $local 'Fam18'
+Write-V18Bp (Join-Path $f18 'TORCH Beluga') @(
+  @{ Id = 93000001; Name = 'Beluga'; Blocks = 2; Block0 = 93100000 },
+  @{ Id = 93000002; Name = 'Part'; Blocks = 2; Block0 = 93200000 },
+  @{ Id = 93000003; Name = 'Tail'; Blocks = 2; Block0 = 93300000 }
+) '2020-01-01'
+Write-V18Bp (Join-Path $f18 'SHS Beluga') @(@{ Id = 93000011; Name = 'Beluga'; Blocks = 2; Block0 = 93400000 }) '2022-01-01'
+Write-V18Bp (Join-Path $f18 'MOC - Beluga_1') @(@{ Id = 93000021; Name = 'Beluga'; Blocks = 2; Block0 = 93500000 }) '2024-06-01'
+Write-V18One '2 seater cargo rover' 93000031 93600000
+Write-V18One '2 seater cargo rover 2' 93000032 93600010
+Write-V18One '[SIM] Esprit' 93000041 93700000
+Write-V18One '[SIM] Esprit_2' 93000042 93700010
+Write-V18One 'Pike' 93000051 93800000
+Write-V18One 'Pike I' 93000052 93800010
+Write-V18One 'Pike I_2' 93000053 93800020
+Write-V18One 'Missile 1' 93000061 93900000
+Write-V18One 'Missile 2' 93000062 93900010
+Write-V18One 'Missile 3' 93000063 93900020
+Write-V18One 'Missile1' 93000064 93900030
+Write-V18One 'Small Grid 4415' 93000071 93910000
+Write-V18One 'Small Grid 9999' 93000072 93910010
+Write-V18One 'Mini Rover' 93000081 93920000
+Write-V18One 'Mini Rover 2' 93000082 93920010
+# Shared ship id, shared base that is the largest grid. The name points at the ship, so the base is not a core id.
+Write-V18Bp (Join-Path $f18 'SHS Warthog') @(
+  @{ Id = 94000099; Name = 'Warthog'; Blocks = 2; Block0 = 94000000 },
+  @{ Id = 94000042; Name = 'SHS Base'; Blocks = 6; Block0 = 94010000 }
+) '2021-01-01'
+Write-V18Bp (Join-Path $f18 'SHS Warthog_2') @(
+  @{ Id = 94000099; Name = 'Warthog'; Blocks = 2; Block0 = 94020000 },
+  @{ Id = 94000042; Name = 'SHS Base'; Blocks = 6; Block0 = 94030000 }
+) '2023-01-01'
+Write-V18Bp (Join-Path $f18 'SHS Mantis') @(
+  @{ Id = 94000077; Name = 'Mantis'; Blocks = 2; Block0 = 94040000 },
+  @{ Id = 94000042; Name = 'SHS Base'; Blocks = 6; Block0 = 94050000 }
+) '2022-06-01'
+# Same loose grid, held by ConnectedEntityId only (not a rotor).
+Write-V18Bp (Join-Path $f18 'Carry Alpha') @(
+  @{ Id = 95000001; Name = 'Carry Alpha'; Blocks = 4; Block0 = 95000000 },
+  @{ Id = 95000005; Name = 'Cargo'; Blocks = 1; Block0 = 95010000; Conn = 95000000 }
+) '2022-02-01'
+Write-V18Bp (Join-Path $f18 'Carry Beta') @(
+  @{ Id = 95000002; Name = 'Carry Beta'; Blocks = 4; Block0 = 95020000 },
+  @{ Id = 95000005; Name = 'Cargo'; Blocks = 1; Block0 = 95030000; Conn = 95020000 }
+) '2022-03-01'
+# Shared turret grid, joined by TopBlockId to each blueprint's own main grid.
+Write-V18Bp (Join-Path $f18 'Rotor Alpha') @(
+  @{ Id = 96000001; Name = 'Rotor Alpha'; Blocks = 3; Block0 = 96000000 },
+  @{ Id = 96005555; Name = 'Turret'; Blocks = 1; Block0 = 96010000; Top = 96000000 }
+) '2022-04-01'
+Write-V18Bp (Join-Path $f18 'Rotor Beta') @(
+  @{ Id = 96000002; Name = 'Rotor Beta'; Blocks = 3; Block0 = 96020000 },
+  @{ Id = 96005555; Name = 'Turret'; Blocks = 1; Block0 = 96030000; Top = 96020000 }
+) '2022-05-01'
+
+$r = Run @('family', 'plan', '--name', 'Beluga')
+Check "v18 family plan: Beluga is one family, newest and most complete both selected, the other is a possible duplicate, read only" ($r.Code -eq 0 -and $r.Out -match 'family "Beluga"\s+root beluga\s+round 1\s+3 blueprints' -and $r.Out -match '\[x\]\s+Fam18/MOC - Beluga_1\s+plain\s+keeper \(newest\)' -and $r.Out -match '\[x\]\s+Fam18/TORCH Beluga\s+plain\s+keeper \(most complete\)' -and $r.Out -match 'kept: most complete, 3 subgrids vs 1 in newest' -and $r.Out -match '\[ \] Fam18/SHS Beluga\s+plain\s+possible duplicate' -and $r.Out -match '1 family\. Read only: nothing was written' -and -not (Test-Path -LiteralPath "$f18\TORCH Beluga\bpo-notes.json")) $r.Out
+$r = Run @('family', 'plan', '--name', 'seater', '--no-refresh')
+Check "v18 family plan: a digit-led word is not the root (2 seater cargo rover)" ($r.Code -eq 0 -and $r.Out -match 'family "2 seater cargo rover"\s+root seater' -and $r.Out -notmatch 'root 2') $r.Out
+$r = Run @('family', 'plan', '--name', 'Esprit', '--no-refresh')
+Check "v18 family plan: a bracket tag is not the root ([SIM] Esprit)" ($r.Code -eq 0 -and $r.Out -match 'family "\[SIM\] Esprit"\s+root esprit' -and $r.Out -notmatch 'root sim') $r.Out
+$r = Run @('family', 'plan', '--name', 'Pike', '--no-refresh')
+Check "v18 family plan: a lone trailing I is the same variant (Pike, Pike I, Pike I_2)" ($r.Code -eq 0 -and $r.Out -match 'family "Pike"\s+root pike\s+round 1\s+3 blueprints' -and $r.Out -match 'Fam18/Pike I\s' -and $r.Out -match 'Fam18/Pike I_2\s') $r.Out
+$r = Run @('family', 'plan', '--name', 'Missile', '--no-refresh')
+Check "v18 family plan: Missile 1 to 3 is a numbered series and starts unselected; Missile1 is not that family" ($r.Code -eq 0 -and $r.Out -match 'family "Missile"' -and $r.Out -match 'numbered series \(1 to 3\)' -and $r.Out -match '\[ \] Fam18/Missile 1' -and $r.Out -notmatch 'family "Missile1"') $r.Out
+$r = Run @('family', 'plan', '--name', 'Missile1', '--no-refresh')
+Check "v18 family plan: Missile1 is a different name and is not suggested" ($r.Code -eq 0 -and $r.Out -match '0 families' -and $r.Out -notmatch 'family "') $r.Out
+$r = Run @('family', 'plan', '--name', 'Small Grid', '--no-refresh')
+Check "v18 family plan: a game default name is never a family" ($r.Code -eq 0 -and $r.Out -match '0 families' -and $r.Out -notmatch 'family "') $r.Out
+$r = Run @('family', 'plan', '--name', 'Mini Rover', '--no-refresh')
+Check "v18 family plan: every never-root word joins into the root (Mini Rover), and that does not pull in Rover" ($r.Code -eq 0 -and $r.Out -match 'family "Mini Rover"\s+root mini rover' -and $r.Out -notmatch 'Near/Rover') $r.Out
+$r = Run @('family', 'plan', '--name', 'Warthog', '--no-refresh')
+Check "v18 family plan: a shared ship id is the same build, and the shared SHS base is not (Mantis stays out)" ($r.Code -eq 0 -and $r.Out -match 'shares a grid ID with SHS Warthog' -and $r.Out -notmatch 'Mantis' -and $r.Out -notmatch 'carries the same docked grid') $r.Out
+$r = Run @('family', 'plan', '--name', 'Carry', '--no-refresh')
+Check "v18 family plan: a grid held by a connector is a docked grid, not the same build" ($r.Code -eq 0 -and $r.Out -match 'carries the same docked grid' -and $r.Out -notmatch 'shares a grid ID') $r.Out
+$r = Run @('family', 'plan', '--name', 'Rotor', '--no-refresh')
+Check "v18 family plan: a rotor TopBlockId joins the subgrid, so a shared one is the same build" ($r.Code -eq 0 -and $r.Out -match 'shares a grid ID with Rotor') $r.Out
+$notes18 = @(Get-ChildItem -LiteralPath $f18 -Recurse -Filter bpo-notes.json -ErrorAction SilentlyContinue)
+Check "v18 family plan wrote no notes files" ($notes18.Count -eq 0) ($notes18.FullName -join ', ')
+if ([IO.Directory]::Exists($f18)) { [IO.Directory]::Delete($f18, $true) }
+
 # ---------------- real blueprints untouched ----------------
 $same = $true; foreach ($k in $before.Keys) { if (-not (Test-Path $k) -or (Hash $k) -ne $before[$k]) { $same = $false; Write-Host "changed: $k" } }
 Check "real source blueprints unchanged" $same
