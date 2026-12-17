@@ -12,8 +12,8 @@ namespace SEBlueprintOrganizer.Core
     /// </summary>
     public static class CoreGrids
     {
-        /// <summary>Bumped when the classification changes, so the index re-reads bp.sbc. Not the index file version.</summary>
-        public const int Version = 1;
+        /// <summary>Bumped when the classification or the cached core block count changes, so the index re-reads bp.sbc. Not the index file version.</summary>
+        public const int Version = 2;
 
         /// <summary>What one walk of bp.sbc collected. Filled by the index, then <see cref="Apply"/>.</summary>
         public class Acc
@@ -71,7 +71,7 @@ namespace SEBlueprintOrganizer.Core
             }
         }
 
-        /// <summary>Write CoreGridIds, LooseGridIds, MainGridId and CoreIdsV onto the entry. The grid hash is not involved.</summary>
+        /// <summary>Write CoreGridIds, LooseGridIds, MainGridId, CoreBlocks and CoreIdsV onto the entry. The grid hash is not involved.</summary>
         public static void Apply(BpEntry e, Acc acc)
         {
             if (e == null) return;
@@ -79,6 +79,7 @@ namespace SEBlueprintOrganizer.Core
             e.CoreGridIds = null;
             e.LooseGridIds = null;
             e.MainGridId = null;
+            e.CoreBlocks = 0;
             if (acc == null || acc.Grids.Count == 0) return;
 
             int n = acc.Grids.Count;
@@ -139,20 +140,24 @@ namespace SEBlueprintOrganizer.Core
             var core = new List<string>();
             var loose = new List<string>();
             int main = -1;
+            int coreBlocks = 0;
             for (int i = 0; i < n; i++)
             {
-                var id = acc.Grids[i].Id;
-                if (string.IsNullOrEmpty(id)) continue;
                 int c = find(i);
                 if (c == skipComp) continue;
-                if (skipId != null && id == skipId) continue;
+                var id = acc.Grids[i].Id;
+                if (skipId != null && !string.IsNullOrEmpty(id) && id == skipId) continue;
                 if (c == coreComp)
                 {
+                    // Docked ships are loose and are not counted. A skipped host or base is not counted either.
+                    coreBlocks += acc.Grids[i].Blocks;
+                    if (string.IsNullOrEmpty(id)) continue;
                     core.Add(id);
                     if (main < 0 || acc.Grids[i].Blocks > acc.Grids[main].Blocks) main = i;
                 }
-                else loose.Add(id);
+                else if (!string.IsNullOrEmpty(id)) loose.Add(id);
             }
+            e.CoreBlocks = coreBlocks;
             e.CoreGridIds = Join(core);
             e.LooseGridIds = Join(loose);
             e.MainGridId = main < 0 ? null : acc.Grids[main].Id;

@@ -231,7 +231,7 @@ Recipes (recipe.json next to a project's blueprint-organizer.json):
                 if (e == null || e.Error != null || e.CoreIdsV == CoreGrids.Version || string.IsNullOrEmpty(e.Path)) continue;
                 var read = BlueprintIndex.Parse(e.Path);
                 if (read.Error != null) continue;
-                e.CoreGridIds = read.CoreGridIds; e.LooseGridIds = read.LooseGridIds; e.MainGridId = read.MainGridId; e.CoreIdsV = read.CoreIdsV;
+                e.CoreGridIds = read.CoreGridIds; e.LooseGridIds = read.LooseGridIds; e.MainGridId = read.MainGridId; e.CoreBlocks = read.CoreBlocks; e.CoreIdsV = read.CoreIdsV;
             }
             var plan = RootFamilies.Build(idx.Entries, RootRules.From(p.S));
             var q = a.Get("--name");

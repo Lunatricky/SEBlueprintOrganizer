@@ -79,7 +79,7 @@ namespace SEBlueprintOrganizer.Core
         /// <summary>v9: projections held by a projector that is itself inside a projection (what "Clear nested projections" removes).</summary>
         [DataMember(Order = 22, EmitDefaultValue = false)] public int NestedProj;
 
-        /// <summary>v18: 1 when core and loose grid ids were read (0 = not yet). See CoreGrids.Version.</summary>
+        /// <summary>v18: CoreGrids.Version when core ids and the core block count were read (0 = not yet).</summary>
         [DataMember(Order = 23, EmitDefaultValue = false)] public int CoreIdsV;
         /// <summary>v18: EntityIds of the core grids (main grid plus rotor, piston, hinge and wheel subgrids), comma separated, sorted. Null when there are none.</summary>
         [DataMember(Order = 24, EmitDefaultValue = false)] public string CoreGridIds;
@@ -87,6 +87,8 @@ namespace SEBlueprintOrganizer.Core
         [DataMember(Order = 25, EmitDefaultValue = false)] public string LooseGridIds;
         /// <summary>v18: EntityId of the largest core grid.</summary>
         [DataMember(Order = 26, EmitDefaultValue = false)] public string MainGridId;
+        /// <summary>v18 K: blocks on the core grids only. Docked ships and a skipped host are not counted. Valid when <see cref="CoreIdsV"/> equals CoreGrids.Version; otherwise use <see cref="Blocks"/>.</summary>
+        [DataMember(Order = 27, EmitDefaultValue = false)] public int CoreBlocks;
 
         uint[] _idValues; HashSet<string> _gridIdSet;
         public uint[] IdValues { get { return _idValues ?? (_idValues = BlockIdSketch.Decode(IdSketch)); } }

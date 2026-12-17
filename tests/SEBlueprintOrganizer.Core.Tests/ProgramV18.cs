@@ -181,6 +181,22 @@ namespace SEBlueprintOrganizer.Core.Tests
             Eq("v18 more blocks at the same grid count is not selected", "unselected | " + RootFamilies.PossibleDuplicate + " | possible duplicate of Beluga | older copy has more blocks (900 vs 400), not selected", Show18(Row18(blocks.ByRoot("beluga"), "Beluga_2")));
             Eq("v18 the newest stays the only keeper when the grids match", true, Row18(blocks.ByRoot("beluga"), "Beluga").Selected && !Row18(blocks.ByRoot("beluga"), "Beluga_2").Selected);
 
+            var calypso = Bp18("Calypso", 200, 3, 1200);
+            calypso.CoreIdsV = CoreGrids.Version; calypso.CoreGridIds = "10"; calypso.CoreBlocks = 800;
+            var calypso1 = Bp18("Calypso_1", 100, 12, 5000);
+            calypso1.CoreIdsV = CoreGrids.Version; calypso1.CoreGridIds = "10"; calypso1.CoreBlocks = 700;
+            var dockedBlocks = Plan18(calypso, calypso1);
+            Eq("v18 docked ships on Calypso_1 do not count as more blocks", "unselected | " + RootFamilies.PossibleDuplicate + " | possible duplicate of Calypso | ", Show18(Row18(dockedBlocks.ByRoot("calypso"), "Calypso_1")));
+            Eq("v18 Calypso stays the only keeper when the core has no more blocks", true, Row18(dockedBlocks.ByRoot("calypso"), "Calypso").Status == RootFamilies.KeeperNewest && !dockedBlocks.ByRoot("calypso").Rows.Any(r => r.Status == RootFamilies.KeeperComplete));
+
+            calypso1.CoreBlocks = 1500;
+            var coreHeavier = Plan18(calypso, calypso1);
+            Eq("v18 more core blocks still raises the flag, and the numbers are the core counts", "unselected | " + RootFamilies.PossibleDuplicate + " | possible duplicate of Calypso | older copy has more blocks (1500 vs 800), not selected", Show18(Row18(coreHeavier.ByRoot("calypso"), "Calypso_1")));
+
+            var staleNew = Bp18("Beluga", 200, 2, 400); staleNew.CoreIdsV = CoreGrids.Version - 1; staleNew.CoreBlocks = 9000;
+            var staleOld = Bp18("Beluga_2", 100, 2, 900); staleOld.CoreIdsV = CoreGrids.Version - 1; staleOld.CoreBlocks = 1;
+            Eq("v18 an older cache falls back to the entry block count", "older copy has more blocks (900 vs 400), not selected", Row18(Plan18(staleNew, staleOld).ByRoot("beluga"), "Beluga_2").Flag);
+
             var bentus = Plan18(Bp18("Bentus even", 100, 19, 5000), Bp18("Bentus even_1", 200, 1, 2000));
             var fe = bentus.ByRoot("bentus");
             Eq("v18 Bentus even: one family, newest and most complete", true, fe.Count == 2 && fe.Name == "Bentus even" && Row18(fe, "Bentus even").Selected && Row18(fe, "Bentus even").Status == RootFamilies.KeeperComplete && Row18(fe, "Bentus even_1").Status == RootFamilies.KeeperNewest);
@@ -441,6 +457,7 @@ namespace SEBlueprintOrganizer.Core.Tests
                 GridWithId(1000, "Warthog", "0", Armor18(0, 2001), Armor18(1, 2002)),
                 GridWithId(3000, "Turret", "5", Armor18(0, 4001, "<TopBlockId>2001</TopBlockId>"))));
             Eq("v18 a rotor subgrid is part of the core", "1000,3000", mech.CoreGridIds);
+            Eq("v18 core blocks include the rotor subgrid", 3, mech.CoreBlocks);
             Eq("v18 a rotor subgrid is not loose", null, mech.LooseGridIds);
             Eq("v18 the main grid is the largest core grid", "1000", mech.MainGridId);
             Eq("v18 both real grids are still counted", 2, mech.Grids);
@@ -450,6 +467,7 @@ namespace SEBlueprintOrganizer.Core.Tests
                 GridWithId(3000, "Pod", "5", Armor18(0, 4001, "<ConnectedEntityId>2001</ConnectedEntityId>"))));
             Eq("v18 a connector does not join the core", "1000", dock.CoreGridIds);
             Eq("v18 a connector-held grid is loose", "3000", dock.LooseGridIds);
+            Eq("v18 core blocks leave out the docked grid", true, dock.CoreBlocks == 2 && dock.Blocks == 3);
             Check("v18 the loose grid stays in the old grid-id list", (dock.GridIds ?? "").Contains("3000"));
 
             var projected = BlueprintIndex.Parse(WriteBp(Path.Combine(Tmp, "v18-proj", "Warthog"),
@@ -465,6 +483,7 @@ namespace SEBlueprintOrganizer.Core.Tests
                 GridWithId(99, "Warthog", "30", Armor18(0, 8001), Armor18(1, 8002))));
             Eq("v18 the SHS base is not a core id when the name points at the ship", "99", warthog.CoreGridIds);
             Eq("v18 the SHS base is not loose either", null, warthog.LooseGridIds);
+            Eq("v18 core blocks leave out the skipped base", 2, warthog.CoreBlocks);
             Eq("v18 the ship grid is the main grid", "99", warthog.MainGridId);
             Check("v18 the base id is still a grid id", (warthog.GridIds ?? "").Contains("42") && (warthog.GridIds ?? "").Contains("99"));
 
@@ -524,7 +543,7 @@ namespace SEBlueprintOrganizer.Core.Tests
             var cache = Path.Combine(Tmp, "v18-reuse", "bpindex.json");
             var idx = new BlueprintIndex(cache, local);
             var first = idx.Refresh();
-            Eq("v18 the first scan reads the core ids", true, first.Reparsed == 1 && idx.Entries[0].CoreIdsV == CoreGrids.Version && idx.Entries[0].CoreGridIds != null);
+            Eq("v18 the first scan reads the core ids", true, first.Reparsed == 1 && idx.Entries[0].CoreIdsV == CoreGrids.Version && idx.Entries[0].CoreGridIds != null && idx.Entries[0].CoreBlocks == 1);
             idx.Entries[0].CoreIdsV = 0;
             idx.Save();
             var again = BlueprintIndex.LoadCache(cache, local).Refresh();

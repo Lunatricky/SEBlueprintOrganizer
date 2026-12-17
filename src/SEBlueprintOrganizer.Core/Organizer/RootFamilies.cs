@@ -82,10 +82,10 @@ namespace SEBlueprintOrganizer.Core
     /// <summary>
     /// v18 A/B/J: the guided-cleanup rules. One family per root. When every member shares leading words longer than the root
     /// (at least two words), the family takes those words, in the shortest member's casing. Otherwise it takes the shortest member name. No station/ship split.
-    /// In each variant the newest copy and the most complete one (more core grids, blocks only as the tie-break) are both
+    /// In each variant the newest copy and the most complete one (more core grids, core-grid blocks only as the tie-break) are both
     /// selected, with no 80% guard; a date tie falls back to completeness. Core grids are the build itself. A ship held
-    /// by a connector, landing gear or merge block does not count. The text says subgrids, so it shows that count minus 1.
-    /// An index from before core ids (CoreIdsV older) falls back to Grids. The rest are possible duplicates and are never
+    /// by a connector, landing gear or merge block does not count, and its blocks do not count either. The text says subgrids, so it shows that count minus 1.
+    /// An index from before core ids (CoreIdsV older) falls back to Grids and to Blocks. The rest are possible duplicates and are never
     /// selected for deletion. A different grid size, or a block count 5x off the main variant, joins unselected with a note.
     /// The numbered-series note stays. Grid ids are attached when the index already has them (<see cref="AttachIds"/>).
     /// </summary>
@@ -400,11 +400,11 @@ namespace SEBlueprintOrganizer.Core
             foreach (var vg in items.GroupBy(i => (i.Name.Variant ?? "") + "\n" + (i.Diff != null ? "D" : ""), StringComparer.Ordinal))
             {
                 var list = vg.ToList();
-                var ordered = list.OrderByDescending(i => i.E.SbcTicks).ThenByDescending(i => CoreCount(i.E)).ThenByDescending(i => i.E.Blocks).ThenBy(i => i.E.Name, StringComparer.OrdinalIgnoreCase).ToList();
+                var ordered = list.OrderByDescending(i => i.E.SbcTicks).ThenByDescending(i => CoreCount(i.E)).ThenByDescending(i => CoreBlockCount(i.E)).ThenBy(i => i.E.Name, StringComparer.OrdinalIgnoreCase).ToList();
                 var newest = ordered[0];
                 var best = newest;
                 foreach (var c in ordered)
-                    if (CoreCount(c.E) > CoreCount(best.E) || (CoreCount(c.E) == CoreCount(best.E) && c.E.Blocks > best.E.Blocks)) best = c;
+                    if (CoreCount(c.E) > CoreCount(best.E) || (CoreCount(c.E) == CoreCount(best.E) && CoreBlockCount(c.E) > CoreBlockCount(best.E))) best = c;
                 bool moreGrids = CoreCount(best.E) > CoreCount(newest.E);
                 bool moreBlocks = !moreGrids && !ReferenceEquals(best, newest);
                 var series = FamilyProposals.NumberedSeries(ordered.Select(i => i.E).ToList());
@@ -436,13 +436,21 @@ namespace SEBlueprintOrganizer.Core
                         row.Status = PossibleDuplicate;
                         row.Selected = false;
                         row.Reason = "possible duplicate of " + (moreGrids ? best.E.Name + " / " : "") + newest.E.Name;
-                        if (moreBlocks && ReferenceEquals(i, best)) row.Flag = "older copy has more blocks (" + best.E.Blocks + " vs " + newest.E.Blocks + "), not selected";
+                        if (moreBlocks && ReferenceEquals(i, best)) row.Flag = "older copy has more blocks (" + CoreBlockCount(best.E) + " vs " + CoreBlockCount(newest.E) + "), not selected";
                     }
                     if (series != null) { row.Selected = false; row.Reason = row.Reason + "; " + series; }
                     fam.Rows.Add(row);
                 }
             }
             if (notes.Count > 0) fam.Note = string.Join("; ", notes.ToArray());
+        }
+
+        /// <summary>Blocks on the core grids. CoreBlocks when the index has them; otherwise Blocks (an older cache, or a row built without a parse).</summary>
+        static int CoreBlockCount(BpEntry e)
+        {
+            if (e == null) return 0;
+            if (e.CoreIdsV == CoreGrids.Version) return e.CoreBlocks;
+            return e.Blocks;
         }
 
         /// <summary>Core grids of the build. CoreGridIds when the index has them; otherwise Grids (an older cache).</summary>
