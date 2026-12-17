@@ -7,23 +7,40 @@ using SEBlueprintOrganizer.Core;
 
 namespace SEBlueprintOrganizer
 {
+    /// <summary>v18 N: the writes behind a right-click in Suggested families. Null in the audits, which only read the menu.</summary>
+    class SuggestedFamilyActions
+    {
+        public Func<List<BpEntry>, string, bool> Assign;
+        public Func<string, string, bool> RenameExisting;
+        public Func<IList<string>> FamilyNames;
+        public RootRules Rules;
+    }
+
     /// <summary>
     /// v17: "Suggested families". One row per suggested family (its name can be edited) with its blueprints under it, everything selected. The user clears
     /// what should not become a family and clicks Create selected; nothing is created or merged otherwise. The caller creates the families and remembers
     /// what was left unselected (<see cref="FamilyProposals.Declines"/>).
+    /// v18 N: right-click Make separate family, Move to family or Rename family. A separate family or a move is written immediately and those blueprints
+    /// leave the suggestion, so Create selected does not file them again. Cancelling the dialog does not undo a write that already finished.
     /// </summary>
     class SuggestedFamiliesDialog : QuietForm
     {
         readonly List<ProposedFamily> _props;
+        readonly SuggestedFamilyActions _actions;
         readonly DataGridView _g;
         readonly Button _create;
         readonly Label _sum;
         bool _filling;
 
         public List<ProposedFamily> Proposals { get { return _props; } }
+        /// <summary>True after a right-click write. The caller reloads even when the dialog is cancelled.</summary>
+        public bool Changed { get; private set; }
 
-        public SuggestedFamiliesDialog(List<ProposedFamily> props)
+        public SuggestedFamiliesDialog(List<ProposedFamily> props) : this(props, null) { }
+
+        public SuggestedFamiliesDialog(List<ProposedFamily> props, SuggestedFamilyActions actions)
         {
+            _actions = actions;
             _props = props ?? new List<ProposedFamily>();
             Name = "SuggestedFamiliesDialog";
             Dlg.Sizable(this, 900, 600);   // fits over a half-screen main window; the size is remembered
@@ -33,7 +50,8 @@ namespace SEBlueprintOrganizer
             top.Controls.Add(Dlg.Title("Suggested families"));
             top.Controls.Add(Dlg.Note("Blueprints that share a name and are in no family yet. Most are selected: clear what should not become a family, then Create selected. " +
                 "A family keeps related builds together; its members are never offered as near or possible copies. Nothing is created or merged on its own, and what you clear " +
-                "is not suggested again. A suggestion that starts unselected (a numbered series, block counts far apart) and that you leave alone is only skipped this time. You can change a family's name in its row.", null, 860));
+                "is not suggested again. A suggestion that starts unselected (a numbered series, block counts far apart) and that you leave alone is only skipped this time. You can change a family's name in its row. " +
+                "Right-click a blueprint to make a separate family, move it to a family, or rename the family. A separate family or a move is saved immediately.", null, 860));
             var bar = new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = Theme.Bg, Margin = new Padding(0, 4, 0, 0) };
             var all = Theme.Button("Select all"); all.AccessibleName = "Select all";
             all.Click += (o, e) => { foreach (var p in _props) { p.Selected = true; foreach (var m in p.Members) m.Selected = true; } Fill(); };
@@ -82,6 +100,12 @@ namespace SEBlueprintOrganizer
                 if (v.Length > 0) p.Name = v;
                 Fill();
             };
+            _g.ContextMenuStrip = BuildFamilyMenu();
+            _g.CellMouseDown += (o, e) =>
+            {
+                if (e.Button != MouseButtons.Right || e.RowIndex < 0 || e.ColumnIndex < 0) return;
+                if (!_g.Rows[e.RowIndex].Selected) _g.CurrentCell = _g.Rows[e.RowIndex].Cells[e.ColumnIndex];
+            };
             _g.CellFormatting += (o, e) =>
             {
                 if (e.RowIndex < 0) return;
@@ -104,6 +128,119 @@ namespace SEBlueprintOrganizer
             CancelButton = cancel;
             Controls.Add(_g); Controls.Add(bottom); Controls.Add(top);
             Fill();
+        }
+
+        ContextMenuStrip BuildFamilyMenu()
+        {
+            var menu = new ContextMenuStrip { Renderer = new ToolStripProfessionalRenderer(new OrganizerForm.DarkColors()), BackColor = Theme.Panel, ForeColor = Theme.Txt };
+            var separate = new ToolStripMenuItem("Make separate family");
+            var move = new ToolStripMenuItem("Move to family");
+            var rename = new ToolStripMenuItem("Rename family");
+            separate.Click += (o, e) => MakeSeparate();
+            move.Click += (o, e) => MoveHighlighted();
+            rename.Click += (o, e) => RenameCurrent();
+            menu.Items.AddRange(new ToolStripItem[] { separate, move, rename });
+            menu.Opening += (o, e) =>
+            {
+                if (_g.SelectedRows.Count == 0 && _g.CurrentRow == null) { e.Cancel = true; return; }
+                var n = HighlightedMembers().Count;
+                separate.Enabled = move.Enabled = n > 0;
+                separate.Text = n > 1 ? "Make separate family (" + n + ")" : "Make separate family";
+                move.Text = n > 1 ? "Move to family (" + n + ")" : "Move to family";
+                rename.Enabled = CurrentFamily() != null;
+            };
+            return menu;
+        }
+
+        List<ProposedMember> HighlightedMembers()
+        {
+            return _g.SelectedRows.Cast<DataGridViewRow>().OrderBy(r => r.Index).Select(r => r.Tag as ProposedMember).Where(m => m != null && m.E != null).ToList();
+        }
+
+        ProposedFamily CurrentFamily()
+        {
+            var row = _g.CurrentRow;
+            if (row == null) return null;
+            var p = row.Tag as ProposedFamily;
+            if (p != null) return p;
+            var m = row.Tag as ProposedMember;
+            return m == null ? null : _props.FirstOrDefault(x => x.Members.Contains(m));
+        }
+
+        bool CallAssign(List<BpEntry> list, string name)
+        {
+            if (_actions == null || _actions.Assign == null) return false;
+            BusyCursor.On(this);
+            try { return _actions.Assign(list, name); }
+            finally { BusyCursor.Off(this); }
+        }
+
+        bool CallRename(string oldName, string newName)
+        {
+            if (_actions == null || _actions.RenameExisting == null) return false;
+            BusyCursor.On(this);
+            try { return _actions.RenameExisting(oldName, newName); }
+            finally { BusyCursor.Off(this); }
+        }
+
+        void ApplyFamily(List<ProposedMember> members, string name)
+        {
+            name = (name ?? "").Trim();
+            if (members == null || members.Count == 0 || name.Length == 0) return;
+            var entries = members.Select(m => m.E).Where(e => e != null).ToList();
+            if (!CallAssign(entries, name)) return;
+            foreach (var p in _props) p.Members.RemoveAll(m => members.Contains(m));
+            _props.RemoveAll(p => p.Members.Count == 0);
+            Changed = true;
+            Fill();
+        }
+
+        void MakeSeparate()
+        {
+            var members = HighlightedMembers();
+            if (members.Count == 0) return;
+            var first = members[0].E.Name ?? "";
+            using (var d = OrganizerForm.MergeDialog("Make separate family", Plural.N(members.Count, "blueprint") + " will be its own family, named after the first blueprint. You can change the name.", new[] { first }, first, "Make separate family", "Family name:"))
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                ApplyFamily(members, (string)d.Tag);
+            }
+        }
+
+        void MoveHighlighted()
+        {
+            var members = HighlightedMembers();
+            if (members.Count == 0) return;
+            IList<string> names = _actions != null && _actions.FamilyNames != null ? _actions.FamilyNames() : new List<string>();
+            var order = RootFamilies.PickerOrder(members.Select(m => m.E).ToList(), names, _actions == null ? null : _actions.Rules);
+            var first = order.Count > 0 ? order[0] : (members[0].E.Name ?? "");
+            using (var d = OrganizerForm.MergeDialog("Move to family", "Matching roots are listed first. Type to search.", order, first, "Move to family", "Family (matching roots first; type to search):"))
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                ApplyFamily(members, (string)d.Tag);
+            }
+        }
+
+        void RenameCurrent()
+        {
+            var fam = CurrentFamily();
+            if (fam == null) return;
+            var current = string.IsNullOrWhiteSpace(fam.Existing) ? (fam.Name ?? "") : fam.Existing;
+            using (var d = OrganizerForm.MergeDialog("Rename family", "Type the new name. A family that already exists is renamed in the notes files now. A suggestion that is not created yet only changes in this list.", new[] { current }, current, "Rename family", "Family name:"))
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                var name = ((string)d.Tag ?? "").Trim();
+                if (name.Length == 0 || string.Equals(name, current, StringComparison.OrdinalIgnoreCase)) return;
+                if (string.IsNullOrWhiteSpace(fam.Existing)) { fam.Name = name; Fill(); return; }
+                if (!CallRename(fam.Existing, name)) return;
+                var old = fam.Existing;
+                foreach (var p in _props)
+                {
+                    if (p.Existing != null && string.Equals(p.Existing, old, StringComparison.OrdinalIgnoreCase)) { p.Existing = name; p.Name = name; }
+                }
+                Changed = true;
+                Fill();
+            }
         }
 
         void Toggle(object tag, bool refill = true)

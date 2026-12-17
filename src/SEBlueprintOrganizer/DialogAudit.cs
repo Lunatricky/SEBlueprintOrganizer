@@ -690,8 +690,27 @@ namespace SEBlueprintOrganizer
                     }
                     if (found == null) fail("the Duplicates menu is missing Kill all older copies in this family");
                 }
+                using (var sugg = new SuggestedFamiliesDialog(SampleProposals()))
+                {
+                    DataGridView sg = null;
+                    foreach (var g in Descendants(sugg).OfType<DataGridView>()) if (g.ContextMenuStrip != null) sg = g;
+                    if (sg == null) fail("Suggested families has no menu");
+                    else
+                    {
+                        var text = "";
+                        foreach (ToolStripItem it in sg.ContextMenuStrip.Items)
+                        {
+                            text += " | " + it.Text;
+                            if (it.Text != null && it.Text.IndexOf("tick", StringComparison.OrdinalIgnoreCase) >= 0) fail("a Suggested families menu item says tick: " + it.Text);
+                        }
+                        if (text.IndexOf("Make separate family", StringComparison.Ordinal) < 0) fail("Suggested families menu is missing Make separate family");
+                        if (text.IndexOf("Move to family", StringComparison.Ordinal) < 0) fail("Suggested families menu is missing Move to family");
+                        if (text.IndexOf("Rename family", StringComparison.Ordinal) < 0) fail("Suggested families menu is missing Rename family");
+                    }
+                }
             }
             catch (Exception ex) { fail(ex.GetType().Name + ": " + ex.Message); }
+            Console.WriteLine("v18 suggestion menu: Make separate family, Move to family, Rename family");
             Console.WriteLine("v18 suggestions and duplicates: " + bad + " problems");
             return bad;
         }

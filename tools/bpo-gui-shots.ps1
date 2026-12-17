@@ -1740,6 +1740,20 @@ $m18 = $dg18.ContextMenuStrip; $ce18 = New-Object System.ComponentModel.CancelEv
 $killItem = @($m18.Items | ? { $_.Text -like 'Kill all older copies in this family*' -and $_.Available })
 V18Check 'the right-click menu offers Kill all older copies in this family, and it is not pressed' (-not $ce18.Cancel -and $killItem.Count -eq 1)
 Shot $f '150-duplicates-by-family'
+$sd18 = [Activator]::CreateInstance($sdT, [object[]]@(,$allProps)); (NA $sd18) | Out-Null; $sd18.Show($f); Pump 800
+$g18s = (FieldRaw $sd18 '_g').psobject.BaseObject
+$mem18 = $null
+foreach ($r in $g18s.Rows) { if ($r.Tag -ne $null -and $r.Tag.GetType().Name -eq 'ProposedMember') { $mem18 = $r; break } }
+V18Check 'Suggested families has a blueprint row' ($mem18 -ne $null)
+$g18s.ClearSelection(); $mem18.Selected = $true; $g18s.CurrentCell = $mem18.Cells[0]; Pump 200
+$sm = $g18s.ContextMenuStrip; $sce = New-Object System.ComponentModel.CancelEventArgs
+[System.Windows.Forms.ToolStripDropDown].GetMethod('OnOpening', $BF).Invoke($sm, [object[]]@($sce.psobject.BaseObject)) | Out-Null
+$stxt = @($sm.Items | ? { $_.Available } | % { $_.Text })
+V18Check ('Suggested families right-click: ' + ($stxt -join ' | ')) (@($stxt | ? { $_ -like 'Make separate family*' }).Count -eq 1 -and @($stxt | ? { $_ -like 'Move to family*' }).Count -eq 1 -and @($stxt | ? { $_ -eq 'Rename family' }).Count -eq 1)
+V18Check 'those actions are enabled on a blueprint row, and none is pressed' (@($sm.Items | ? { $_.Text -like 'Make separate family*' -or $_.Text -like 'Move to family*' -or $_.Text -eq 'Rename family' } | ? { -not $_.Enabled }).Count -eq 0)
+V18Check 'the suggestion menu never says tick' (@($stxt | ? { $_ -match '(?i)\btick' }).Count -eq 0)
+Shot $sd18 '151-suggested-family-actions'
+$sd18.Close(); $sd18.Dispose(); Pump 200
 Remove-Item $v18 -Recurse -Force -ErrorAction SilentlyContinue
 
 Remove-Item $f17 -Recurse -Force -ErrorAction SilentlyContinue

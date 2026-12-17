@@ -160,13 +160,64 @@ namespace SEBlueprintOrganizer
                 BeginInvoke(new Action(() =>
                 {
                     if (IsDisposed) return;
-                    using (var d = new SuggestedFamiliesDialog(props))
+                    var actions = new SuggestedFamilyActions
                     {
-                        if (d.ShowDialog(this) != DialogResult.OK) return;
-                        CreateSuggestedFamilies(d.Proposals);
+                        Assign = AssignSuggestedNow,
+                        RenameExisting = RenameSuggestedFamily,
+                        FamilyNames = () => UserFamilyNames(),
+                        Rules = RootRules.From(S),
+                    };
+                    using (var d = new SuggestedFamiliesDialog(props, actions))
+                    {
+                        var ok = d.ShowDialog(this) == DialogResult.OK;
+                        var willWrite = FamilyProposals.Plan(d.Proposals).Count > 0 || FamilyProposals.DeclinedEntries(d.Proposals).Any(e => !e.NoFamilySuggestion);
+                        if (ok) CreateSuggestedFamilies(d.Proposals);
+                        if (d.Changed && (!ok || !willWrite)) { Idx.UpdateSidecars(); Reload(); }
                     }
                 }));
             });
+        }
+
+        /// <summary>v18 N: write userFamily now (snapshot first). Used by Make separate family and Move to family while Suggested families is open.</summary>
+        internal bool AssignSuggestedNow(List<BpEntry> list, string family)
+        {
+            list = (list ?? new List<BpEntry>()).Where(e => e != null && !string.IsNullOrEmpty(e.Path)).GroupBy(e => e.Path, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList();
+            family = (family ?? "").Trim();
+            if (list.Count == 0 || family.Length == 0 || Idx == null) return false;
+            try
+            {
+                P.AddToFamily(Idx, list.Select(e => e.Path).ToList(), family);
+                Idx.UpdateSidecars();
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("Suggested families: " + ex.Message);
+                SetStatus("Could not update the family: " + ex.Message);
+                return false;
+            }
+        }
+
+        /// <summary>v18 N: rename an existing user family by rewriting userFamily on its current members.</summary>
+        internal bool RenameSuggestedFamily(string oldName, string newName)
+        {
+            oldName = (oldName ?? "").Trim();
+            newName = (newName ?? "").Trim();
+            if (oldName.Length == 0 || newName.Length == 0 || string.Equals(oldName, newName, StringComparison.OrdinalIgnoreCase) || Idx == null) return false;
+            var dirs = Entries.Where(e => e != null && e.UserFamily != null && string.Equals(e.UserFamily.Trim(), oldName, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(e.Path)).Select(e => e.Path).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (dirs.Count == 0) return false;
+            try
+            {
+                P.AddToFamily(Idx, dirs, newName);
+                Idx.UpdateSidecars();
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("Suggested families rename: " + ex.Message);
+                SetStatus("Could not rename the family: " + ex.Message);
+                return false;
+            }
         }
 
         void CreateSuggestedFamilies(List<ProposedFamily> shown)

@@ -690,6 +690,7 @@ $r = Run @('dialog-audit')
 Check "v12 dialogs: dialog-audit passes (every dialog has Cancel, Esc/✕ = Cancel)" ($r.Code -eq 0 -and $r.Out -match '0 break the Cancel rule') $r.Out
 Check "v12c head rows: buttons in a head row share Top and Height, the search box and filter labels are centred (Duplicates, History, Projections)" ($r.Code -eq 0 -and $r.Out -match '9 head rows checked, 0 break the head-row rule') $r.Out
 Check "v18 duplicates: dialog-audit names Kill all older copies in this family" ($r.Code -eq 0 -and $r.Out -match 'v18 suggestions and duplicates: 0 problems') $r.Out
+Check "v18 suggestions: the menu offers Make separate family, Move to family and Rename family" ($r.Code -eq 0 -and $r.Out -match 'v18 suggestion menu: Make separate family, Move to family, Rename family') $r.Out
 Check "v12 dialogs: 'Clean up first?' has Cancel next to Clean up first and Continue anyway" ($r.Out -match 'Clean up first\? \(CleanupAdviceDialog\).*\r?\n\s+buttons:.*Cancel') $r.Out
 }
 $srcDir = Join-Path $PSScriptRoot '..\src\SEBlueprintOrganizer'
