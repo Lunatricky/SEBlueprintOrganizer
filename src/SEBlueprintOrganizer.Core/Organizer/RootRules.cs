@@ -16,11 +16,11 @@ namespace SEBlueprintOrganizer.Core
         /// <summary>Creator and group tags dropped wherever they stand (the v17 ignore list: SHS, TORCH and MOC, and the same extras).</summary>
         public static readonly string[] DefaultIgnore = FamilyRules.DefaultIgnore;
 
-        /// <summary>Never chosen as the root while another word can be. The old split words, plus the size and kind words section 6 adds.</summary>
+        /// <summary>Never chosen as the root while another word can be. The old split words, plus the size and kind words section 6 adds. Vanilla stays a variant word: it is not on the ignore list.</summary>
         public static readonly string[] DefaultNever =
         {
             "Mini", "Drone", "Escort", "Station", "Base", "Rover", "Miner", "Fighter", "Turret", "Printer", "Module",
-            "Heavy", "Light", "Small", "Large", "Big", "Ship", "Grid",
+            "Heavy", "Light", "Small", "Large", "Big", "Ship", "Grid", "Vanilla",
         };
 
         /// <summary>A first word from this list is a prefix tag: the root is that word plus the next one (GAU Turret, UEA Hellas).</summary>

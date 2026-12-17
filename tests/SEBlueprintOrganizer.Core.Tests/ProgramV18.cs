@@ -105,6 +105,23 @@ namespace SEBlueprintOrganizer.Core.Tests
             Eq("v18 saving the lists writes never-root and prefix, and leaves ignore words alone", true, saved.RootNeverWords.Any(w => w == "Heavy") && saved.RootPrefixTags.Any(w => w == "GAU") && saved.FamilyIgnoreWords == null);
         }
 
+        /// <summary>v18 E: Vanilla is a default never-root word, so it stays a variant. It is not ignored.</summary>
+        static void RootVanillaTests()
+        {
+            var d = RootRules.Defaults();
+            Eq("v18 Vanilla is never a root, and it is not ignored", true, d.IsNever("Vanilla") && d.IsNever("VANILLA") && !d.Ignores("Vanilla"));
+
+            var warthog = Plan18(Bp18("Warthog", 1), Bp18("VANILLA Warthog H2 MkIII script GAU", 2));
+            var fw = warthog.ByRoot("warthog");
+            var row = Row18(fw, "VANILLA Warthog H2 MkIII script GAU");
+            Eq("v18 VANILLA Warthog is in the warthog family", true, fw != null && fw.Name == "Warthog" && fw.Count == 2);
+            Eq("v18 VANILLA Warthog variant starts with vanilla", true, row != null && row.Variant.StartsWith("vanilla"));
+
+            Eq("v18 VANILLA nuke: root nuke", "nuke", RootRules.Parse("VANILLA nuke", d).Root);
+            var drill = RootRules.Parse("Vanilla auto drill miner", d);
+            Eq("v18 Vanilla auto drill miner is no longer root vanilla", true, drill.Root != "vanilla" && drill.Root == "auto");
+        }
+
         /// <summary>v18 A: newest and most complete are both selected, with no 80% guard. Date ties use completeness. The rest are possible duplicates.</summary>
         static void RootKeeperTests()
         {
