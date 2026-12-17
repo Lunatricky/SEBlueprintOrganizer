@@ -31,9 +31,9 @@ namespace SEBlueprintOrganizer
             Text = "Suggested families";
             var top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Theme.Bg };
             top.Controls.Add(Dlg.Title("Suggested families"));
-            top.Controls.Add(Dlg.Note("Blueprints that share a name and are in no family yet. Everything is selected: clear what should not become a family, then Create selected. " +
-                "A family keeps related builds together; its members are never offered as near or possible copies. Nothing is created or merged on its own, and what you leave " +
-                "unselected is not suggested again. You can change a family's name in its row.", null, 860));
+            top.Controls.Add(Dlg.Note("Blueprints that share a name and are in no family yet. Most are selected: clear what should not become a family, then Create selected. " +
+                "A family keeps related builds together; its members are never offered as near or possible copies. Nothing is created or merged on its own, and what you clear " +
+                "is not suggested again. A suggestion that starts unselected (a numbered series, block counts far apart) and that you leave alone is only skipped this time. You can change a family's name in its row.", null, 860));
             var bar = new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = Theme.Bg, Margin = new Padding(0, 4, 0, 0) };
             var all = Theme.Button("Select all"); all.AccessibleName = "Select all";
             all.Click += (o, e) => { foreach (var p in _props) { p.Selected = true; foreach (var m in p.Members) m.Selected = true; } Fill(); };

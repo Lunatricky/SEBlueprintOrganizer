@@ -169,6 +169,31 @@ namespace SEBlueprintOrganizer.Core.Tests
             Eq("v17 D: every member of an unselected suggestion", "Sloop|Sloop 3", string.Join("|", FamilyProposals.DeclinedEntries(props).Select(e => e.Name)));
         }
 
+        /// <summary>v17 commit G: only what the user actually deselected is remembered as declined; suggestions that started unselected and were left alone are not.</summary>
+        static void FamilyDeclineOnlyChangedTests()
+        {
+            var all = new List<BpEntry> { Bp17("Ships/Grendel_1", 10), Bp17("Ships/Grendel_2", 20), Bp17("Ships/Grendel_3", 30), Bp17("Ships/Carrier", 40), Bp17("Ships/Carrier 2", 50),
+                Bp17("Ships/Tug", 60, "Tugs", "Large", 10), Bp17("Ships/Tug 2", 70, "Tugs", "Large", 10) };
+            var props = FamilyProposals.Build(all, null, e => false);
+            var series = props.First(p => p.Name == "Grendel"); var carrier = props.First(p => p.Name == "Carrier");
+            Eq("v17 G: a numbered series starts unselected", false, series.Selected);
+            Eq("v17 G: untouched, nothing is declined (the series started unselected)", 0, FamilyProposals.DeclinedEntries(props).Count);
+            Eq("v17 G: untouched, Create selected creates only Carrier", "Carrier", string.Join(",", FamilyProposals.Plan(props).Select(kv => kv.Key)));
+            carrier.Members.First(m => m.E.Name == "Carrier 2").Selected = false;
+            Eq("v17 G: one member deselected: only that one is declined", "Carrier 2", string.Join("|", FamilyProposals.DeclinedEntries(props).Select(e => e.Name)));
+            carrier.Selected = false;
+            Eq("v17 G: a suggestion cleared as a whole: all its members", "Carrier|Carrier 2", string.Join("|", FamilyProposals.DeclinedEntries(props).Select(e => e.Name).OrderBy(x => x)));
+            carrier.Selected = true; foreach (var m in carrier.Members) m.Selected = true;
+            series.Selected = true; foreach (var m in series.Members) m.Selected = true;
+            Eq("v17 G: selecting a suggestion that started unselected declines nothing", 0, FamilyProposals.DeclinedEntries(props).Count);
+            series.Members[2].Selected = false;
+            Eq("v17 G: ...a member back at its starting state (unselected) is still not declined", 0, FamilyProposals.DeclinedEntries(props).Count);
+            carrier.Members[0].Selected = false;
+            Eq("v17 G: Declines (the keys) agree", "ships/" + carrier.Members[0].E.Name.ToLowerInvariant(), string.Join("|", FamilyProposals.Declines(props)));
+            var warn = FamilyProposals.Build(new[] { Bp17("Ships/Gun", 1, null, "Large", 20), Bp17("Ships/Gun 2", 2, null, "Large", 2000) }, null, e => false).Single();
+            Eq("v17 G: a 5x size warning left alone is not declined", 0, FamilyProposals.DeclinedEntries(new[] { warn }).Count);
+        }
+
         /// <summary>v17 commit E: a trailing roman numeral (II to X) is a version mark; a numbered series (_1 .. _N) is suggested but starts unselected.</summary>
         static void FamilyRomanSeriesTests()
         {

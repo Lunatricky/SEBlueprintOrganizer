@@ -10,6 +10,8 @@ namespace SEBlueprintOrganizer.Core
     {
         public BpEntry E;
         public bool Selected = true;
+        /// <summary>v17 G: the state it was suggested in (set by Build); only a change from it counts as the user's choice.</summary>
+        public bool StartSelected = true;
     }
 
     /// <summary>
@@ -29,6 +31,8 @@ namespace SEBlueprintOrganizer.Core
         /// <summary>Why the suggestion starts unselected or needs a second look (null when there is nothing to say).</summary>
         public string Warning;
         public bool Selected = true;
+        /// <summary>v17 G: the state it was suggested in (set by Build): unselected for a numbered series or a 5x size warning.</summary>
+        public bool StartSelected = true;
         public List<BpEntry> SelectedMembers { get { return Members.Where(m => m.Selected).Select(m => m.E).ToList(); } }
         /// <summary>A new family needs at least 2 selected blueprints; an existing one at least 1.</summary>
         public int MinMembers { get { return Existing == null ? 2 : 1; } }
@@ -200,6 +204,7 @@ namespace SEBlueprintOrganizer.Core
                         p.Warning = p.Warning == null ? series : series + "; " + p.Warning;
                         p.Selected = false; foreach (var m in p.Members) m.Selected = false;
                     }
+                    p.StartSelected = p.Selected; foreach (var m in p.Members) m.StartSelected = m.Selected;   // v17 G
                     res.Add(p);
                 }
             }
@@ -244,17 +249,17 @@ namespace SEBlueprintOrganizer.Core
                 .OrderByDescending(g => g.Count()).ThenByDescending(g => g.Key.Any(char.IsUpper)).ThenBy(g => g.Min(x => x.i)).First().Key;   // most shared, then written with capitals, then newest
         }
 
-        /// <summary>The blueprints to remember as declined after Create selected: every member left unselected (all members of an unselected suggestion).</summary>
+        /// <summary>The blueprints to remember as declined after Create selected (keys): see <see cref="DeclinedEntries"/>.</summary>
         public static List<string> Declines(IEnumerable<ProposedFamily> shown)
         {
-            return (shown ?? new ProposedFamily[0]).SelectMany(p => p.Members.Where(m => !p.Selected || !m.Selected).Select(m => DeclineKey(m.E)))
-                .Where(k => k.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            return DeclinedEntries(shown).Select(DeclineKey).Where(k => k.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();   // v17 G
         }
 
-        /// <summary>v17 D: the blueprints to mark in their notes files after Create selected: every member left unselected (all members of an unselected suggestion).</summary>
+        /// <summary>v17 D / G: the blueprints to mark in their notes files after Create selected: the members the user deselected (all members of a suggestion the user cleared).</summary>
         public static List<BpEntry> DeclinedEntries(IEnumerable<ProposedFamily> shown)
         {
-            return (shown ?? new ProposedFamily[0]).SelectMany(p => p.Members.Where(m => !p.Selected || !m.Selected).Select(m => m.E)).Where(e => e != null)
+            // v17 G: only what the user deselected: selected when suggested (StartSelected) and not selected now. A suggestion that started unselected and was left alone is not declined.
+            return (shown ?? new ProposedFamily[0]).SelectMany(p => p.Members.Where(m => p.StartSelected && m.StartSelected && !(p.Selected && m.Selected)).Select(m => m.E)).Where(e => e != null)
                 .GroupBy(e => e.Path ?? e.Name ?? "", StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList();
         }
 

@@ -790,6 +790,9 @@ Check "v17 F: Possible copies follow the Family rules words that split (StemsMat
 Remove-Item $f17 -Recurse -Force
 $cmF = Get-Content (Join-Path $PSScriptRoot '..\src\SEBlueprintOrganizer\CliMore.cs') -Raw
 Check "v17 D: declines are never written to settings.json any more" ($cmF -notmatch 'p\.S\.DeclineFamilySuggestions') ''
+$ofG = Get-Content (Join-Path $PSScriptRoot '..\src\SEBlueprintOrganizer\Organizer\OrganizerFamilies.cs') -Raw
+$fpG = Get-Content (Join-Path $PSScriptRoot '..\src\SEBlueprintOrganizer.Core\Organizer\FamilyProposals.cs') -Raw
+Check "v17 G: Create selected declines only what the user deselected (changed from the suggested state), never what started unselected" ($ofG -match 'FamilyProposals\.DeclinedEntries\(shown\)' -and $fpG -match 'p\.StartSelected && m\.StartSelected && !\(p\.Selected && m\.Selected\)') ''
 $ofF = Get-Content (Join-Path $PSScriptRoot '..\src\SEBlueprintOrganizer\Organizer\OrganizerForm.cs') -Raw
 Check "v17 Suggested families opens on its own once after the first scan, never in test runs" ($ofF -match '!S\.FamilySuggestShown && st\.Total > 0 && !Program\.NoActivate && Environment\.GetEnvironmentVariable\("BPO_NO_PROMPT"\) != "1"') ''
 
