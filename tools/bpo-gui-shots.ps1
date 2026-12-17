@@ -1480,5 +1480,242 @@ $f.Opacity = 1; $f.Location = New-Object System.Drawing.Point -20000, 100; Pump 
 Remove-Item Env:\BPO_BATCH_DELAY_MS -ErrorAction SilentlyContinue
 
 Call $f 'ShowTab' @('lib'); Pump 500
+# ---- v17: Suggested families, Family rules, the one-click Add to <Family> and the picker ----
+# Sandbox only: the fixtures are copies of a sandbox blueprint under Fam17g (removed at the end). Everything stays invisible (off-screen, or transparent while measuring).
+function V17Check($name, [bool]$ok) { if (-not $ok) { throw "v17 check failed: $name" }; Write-Host "ok  $name" }
+$env:BPO_NO_PROMPT = '1'
+$bpT = $core.GetType('SEBlueprintOrganizer.Core.BpEntry'); $fpT = $core.GetType('SEBlueprintOrganizer.Core.FamilyProposals'); $pfT = $core.GetType('SEBlueprintOrganizer.Core.ProposedFamily')
+$frT = $core.GetType('SEBlueprintOrganizer.Core.FamilyRules')
+$sdT = $exe.GetType('SEBlueprintOrganizer.SuggestedFamiliesDialog'); $rdT = $exe.GetType('SEBlueprintOrganizer.FamilyRulesDialog')
+$DL = $exe.GetType('SEBlueprintOrganizer.DialogLayout'); $UR = $core.GetType('SEBlueprintOrganizer.Core.UiRules')
+$glist = [Collections.Generic.List[object]].GetGenericTypeDefinition()
+function MaxOff17($d) { [System.Windows.Forms.Form].GetProperty('MaximizedBounds', [Reflection.BindingFlags]'NonPublic,Instance').SetValue($d, (New-Object System.Drawing.Rectangle -20000, 100, 2400, 1400), $null) }
+function AllCtl17($c) { foreach ($x in $c.Controls) { $x; AllCtl17 $x } }
+function Raw17($x) { , $x }
+function Fx17($n, $fam) {
+  Copy-Item "$sbLocal\Ships\Bushy v2test" "$f17\$n" -Recurse; Remove-Item "$f17\$n\bpo-notes.json" -ErrorAction SilentlyContinue
+  if ($fam) { Set-Content "$f17\$n\bpo-notes.json" ('{ "userFamily": "' + $fam + '" }') -Encoding UTF8 }
+}
+function Notes17($n) { $p = "$f17\$n\bpo-notes.json"; if (Test-Path $p) { Get-Content $p -Raw | ConvertFrom-Json } else { $null } }
+function Entry17($name) { foreach ($e in (Get $f 'Entries')) { if ($e.Name -eq $name) { return $e.psobject.BaseObject } }; $null }
+function Build17($entsRaw) { $m = $fpT.GetMethod('Build'); Raw17 ($m.Invoke($null, [object[]]@($entsRaw, $null, $null, $null))) }
+function RowOf17($g, $text, [bool]$fam) {
+  for ($i = 0; $i -lt $g.Rows.Count; $i++) { $t = $g.Rows[$i].Tag; if ($t -eq $null) { continue }
+    $isFam = $t.GetType().Name -eq 'ProposedFamily'; if ($isFam -eq $fam -and ([string]$g.Rows[$i].Cells['name'].Value).Trim() -eq $text) { return $i } }
+  -1 }
+function ClickTick17($g, $idx) {
+  $g = $g.psobject.BaseObject; $g.FirstDisplayedScrollingRowIndex = $idx; Pump 200
+  $r = $g.GetCellDisplayRectangle($g.Columns['tick'].Index, $idx, $false)
+  ClickAt $g ($r.X + [int]($r.Width / 2)) ($r.Y + [int]($r.Height / 2))
+}
+function Tick17($g, $idx) { [bool]$g.Rows[$idx].Cells['tick'].Value }
+function NoteOf17($g, $idx) { [string]$g.Rows[$idx].Cells['note'].Value }
+
+# --- fixtures: a free trio, a numbered series, a pair that will be cleared as a whole ---
+$f17 = "$sbLocal\Fam17g"; Remove-Item $f17 -Recurse -Force -ErrorAction SilentlyContinue; New-Item -ItemType Directory -Force $f17 | Out-Null
+foreach ($n in 'Lancer', 'Lancer 2', 'Lancer 3', 'Dart_1', 'Dart_2', 'Dart_3', 'Falcon', 'Falcon 2', 'Ruby', 'Ruby 2', 'Opal', 'Opal 2', 'Onyx', 'Onyx 2', 'Jade', 'Jade 2', 'Pearl', 'Pearl 2') { Fx17 $n $null }
+Call $f 'RefreshIndex' @(); Pump 6000
+V17Check 'the fixtures are indexed' ((Entry17 'Lancer 3') -ne $null -and (Entry17 'Dart_3') -ne $null -and (Entry17 'Falcon 2') -ne $null)
+$entsRaw = FieldRaw $f 'Entries'
+
+# --- the whole library: size, maximize, wheel, remembered size ---
+$allProps = Build17 $entsRaw
+V17Check ('the suggestions are a list of ' + $allProps.Count + ' (' + $allProps.GetType().Name + ')') ($allProps.Count -ge 10 -and $allProps.GetType().Name -like 'List*')
+$sd = [Activator]::CreateInstance($sdT, [object[]]@(,$allProps)); (NA $sd) | Out-Null; $sd.Show($f); Pump 1500
+$g = FieldRaw $sd '_g'
+V17Check ('Suggested families: sizable border, maximize box, no minimize box, minimum size (' + $sd.MinimumSize + ')') ($sd.FormBorderStyle -eq 'Sizable' -and $sd.MaximizeBox -and -not $sd.MinimizeBox -and -not $sd.MinimumSize.IsEmpty)
+Shot $sd '141-suggested-families'
+$h0 = $g.Height; $w0 = $g.Width; $size0 = $sd.Size
+MaxOff17 $sd; $sd.WindowState = 'Maximized'; Pump 900
+V17Check ('Suggested families: maximized, the table follows (' + $w0 + 'x' + $h0 + ' -> ' + $g.Width + 'x' + $g.Height + ')') ($sd.WindowState -eq 'Maximized' -and $g.Height -gt $h0 -and $g.Width -gt $w0)
+Shot $sd '142-suggested-families-maximized'
+$sd.WindowState = 'Normal'; Pump 500
+$gB = $g.psobject.BaseObject
+$vis = [int]$DL.GetMethod('VisibleFullRows').Invoke($null, [object[]]@($gB)); $lines = [System.Windows.Forms.SystemInformation]::MouseWheelScrollLines
+$step = [int]$UR.GetMethod('WheelStep').Invoke($null, [object[]]@([int]$vis, [int]$lines))
+$first0 = [Math]::Max(0, $g.FirstDisplayedScrollingRowIndex)
+$onWheel = [System.Windows.Forms.DataGridView].GetMethod('OnMouseWheel', [Reflection.BindingFlags]'NonPublic,Instance')
+$wa17 = New-Object System.Windows.Forms.HandledMouseEventArgs([System.Windows.Forms.MouseButtons]::None, 0, 20, 60, -120)
+$onWheel.Invoke($gB, [object[]]@($wa17.psobject.BaseObject)); Pump 300
+$want = [Math]::Min($first0 + $step, [Math]::Max(0, $g.Rows.Count - $vis))
+V17Check ('Wheel: one notch moves ' + $step + ' row(s) with ' + $vis + ' fully visible (Windows ' + $lines + ' lines): first row ' + $first0 + ' -> ' + $g.FirstDisplayedScrollingRowIndex + ', expected ' + $want) ($wa17.Handled -and $g.FirstDisplayedScrollingRowIndex -eq $want -and $step -le [Math]::Max(1, $vis - 1) -and $g.Rows.Count -gt $vis)
+$sd.Size = New-Object System.Drawing.Size 1000, 700; Pump 300; $sizeK = $sd.Size
+$sd.Close(); $sd.Dispose(); Pump 400
+$sd = [Activator]::CreateInstance($sdT, [object[]]@(,$allProps)); (NA $sd) | Out-Null; $sd.Show($f); Pump 1200
+$stored = @($s.DialogPlaces | Where-Object { $_.Key -eq 'SuggestedFamiliesDialog' })
+V17Check ('Suggested families: the size is remembered (' + $sizeK + ' -> ' + $sd.Size + ', ' + $stored.Count + ' entry in the sandbox settings)') ($sd.Size -eq $sizeK -and $stored.Count -eq 1)
+$sd.Size = $size0; $sd.Close(); $sd.Dispose(); Pump 300
+
+# --- the flows, over the fixtures only ---
+$lst = [Activator]::CreateInstance($glist.MakeGenericType($pfT))
+foreach ($p in $allProps) { $isFx = $false; foreach ($m in $p.Members) { if ($m.E.Path -match '\\Fam17g\\(Lancer|Dart|Falcon)') { $isFx = $true } }; if ($isFx) { $lst.Add($p.psobject.BaseObject) } }
+V17Check ('the three fixture suggestions: ' + (($lst | % { $_.Name }) -join ', ')) ($lst.Count -eq 3)
+$sd = [Activator]::CreateInstance($sdT, [object[]]@(,$lst)); (NA $sd) | Out-Null; $sd.Show($f); Pump 1500
+$g = FieldRaw $sd '_g'
+$rL = RowOf17 $g 'Lancer' $true; $rD = RowOf17 $g 'Dart' $true; $rF = RowOf17 $g 'Falcon' $true
+V17Check ('rows found: Lancer ' + $rL + ', Dart ' + $rD + ', Falcon ' + $rF) ($rL -ge 0 -and $rD -ge 0 -and $rF -ge 0)
+V17Check 'a normal trio and pair start selected (Lancer, Falcon)' ((Tick17 $g $rL) -and (Tick17 $g $rF) -and (Tick17 $g ($rL + 1)) -and (Tick17 $g ($rL + 3)))
+V17Check ('a numbered series starts unselected with the note (' + (NoteOf17 $g $rD) + ')') (-not (Tick17 $g $rD) -and -not (Tick17 $g ($rD + 1)) -and (NoteOf17 $g $rD) -match 'numbered series \(1 to 3\): may be copies')
+$sumLbl = FieldRaw $sd '_sum'
+V17Check ('the summary counts the selected ones (' + $sumLbl.Text + ')') ($sumLbl.Text -match '3 suggestions . 2 selected \(5 blueprints\)')
+Shot $sd '143-suggested-rows-selected-series-unselected'
+# deselect Lancer 3 (one member); clear the whole Falcon suggestion; leave Dart alone
+ClickTick17 $g ($rL + 3)
+$rL = RowOf17 $g 'Lancer' $true; $rF = RowOf17 $g 'Falcon' $true
+$names = @(); for ($i = $rL + 1; $i -le $rL + 3; $i++) { $names += (([string]$g.Rows[$i].Cells['name'].Value).Trim() + '=' + (Tick17 $g $i)) }
+V17Check ('Lancer members after one click: ' + ($names -join ', ')) (($names -join ',') -eq 'Lancer=True,Lancer 2=True,Lancer 3=False')
+$lancerOff = 'Lancer 3'
+ClickTick17 $g $rF
+$rF = RowOf17 $g 'Falcon' $true
+V17Check 'clearing the Falcon row clears both Falcon blueprints' (-not (Tick17 $g $rF) -and -not (Tick17 $g ($rF + 1)) -and -not (Tick17 $g ($rF + 2)))
+Shot $sd '144-suggested-after-clicks'
+$cr = FindButtonStarts $sd 'Create selected'
+V17Check ('the button counts the selected families (' + $cr.Text + ')') ($cr.Text -eq 'Create selected (1)')
+$cr.PerformClick(); Pump 500
+V17Check 'Create selected closes the dialog with OK' ($sd.DialogResult -eq 'OK')
+$propsDone = FieldRaw $sd '_props'
+$sd.Dispose(); Pump 200
+Call $f 'CreateSuggestedFamilies' @(,$propsDone)
+$t = 0; while ($t -lt 40 -and ((Notes17 'Falcon') -eq $null -or (Notes17 'Lancer') -eq $null)) { Pump 500; $t++ }
+Pump 3000
+$nL = Notes17 'Lancer'; $nL2 = Notes17 'Lancer 2'; $nL3 = Notes17 'Lancer 3'; $nF = Notes17 'Falcon'; $nF2 = Notes17 'Falcon 2'; $nD1 = Notes17 'Dart_1'; $nD2 = Notes17 'Dart_2'; $nD3 = Notes17 'Dart_3'
+V17Check 'Create selected put the two selected Lancers in the family "Lancer"' ($nL -ne $null -and $nL.userFamily -eq 'Lancer' -and $nL2 -ne $null -and $nL2.userFamily -eq 'Lancer')
+V17Check 'only the deselected member (Lancer 3) is declined: noFamilySuggestion in its notes file, no family' ($nL3 -ne $null -and $nL3.noFamilySuggestion -eq $true -and $nL3.userFamily -eq $null)
+V17Check 'the cleared Falcon suggestion: both blueprints declined, no family' ($nF -ne $null -and $nF2 -ne $null -and $nF.noFamilySuggestion -eq $true -and $nF2.noFamilySuggestion -eq $true -and $nF.userFamily -eq $null -and $nF2.userFamily -eq $null)
+V17Check 'the numbered series was left alone: not created, NOT declined' (@($nD1, $nD2, $nD3 | ? { $_ -ne $null -and ($_.noFamilySuggestion -eq $true -or $_.userFamily) }).Count -eq 0)
+Call $f 'Reload' @(); Pump 1500
+$after = Build17 (FieldRaw $f 'Entries')
+$fxAfter = @($after | ? { $p = $_; @($p.Members | ? { $_.E.Path -match '\\Fam17g\\(Lancer|Dart|Falcon)' }).Count -gt 0 } | % { $_.Name })
+V17Check ('afterwards the suggestions for the fixtures are: ' + ($fxAfter -join ', ') + ' (only Dart: Falcon and Lancer 3 are declined, Lancer is a family)') ($fxAfter.Count -eq 1 -and $fxAfter[0] -eq 'Dart')
+$dartAfter = @($after | ? { $_.Name -eq 'Dart' })[0]
+V17Check 'the series is still suggested, still unselected' ($dartAfter -ne $null -and -not $dartAfter.Selected -and $dartAfter.StartSelected -eq $false)
+
+# --- a 5x block-count warning (synthetic entries: no files) ---
+$syn = [Activator]::CreateInstance($glist.MakeGenericType($bpT))
+foreach ($spec in @(@('Gizmo', 20), @('Gizmo 2', 2000), @('Widget', 300), @('Widget 2', 310))) {
+  $e = [Activator]::CreateInstance($bpT); $e.Name = $spec[0]; $e.RelPath = 'Ships/' + $spec[0]; $e.Path = "$f17\syn\" + $spec[0]; $e.GridSize = 'Large'; $e.Blocks = [int]$spec[1]; $e.SbcTicks = [long](Get-Date).Ticks
+  $syn.Add($e) }
+$synProps = Build17 $syn
+$gz = @($synProps | ? { $_.Name -eq 'Gizmo' })[0]; $wd = @($synProps | ? { $_.Name -eq 'Widget' })[0]
+V17Check ('size-warned suggestion starts unselected, the normal one selected (' + $gz.Warning + ')') ($gz -ne $null -and -not $gz.Selected -and $gz.Warning -match '5x or more' -and $wd.Selected)
+$sd = [Activator]::CreateInstance($sdT, [object[]]@(,$synProps)); (NA $sd) | Out-Null; $sd.Show($f); Pump 1200
+$g = FieldRaw $sd '_g'; $rG = RowOf17 $g 'Gizmo' $true
+V17Check ('the dialog shows the warning as the note and the select box off (' + (NoteOf17 $g $rG) + ')') (-not (Tick17 $g $rG) -and (NoteOf17 $g $rG) -match 'block counts differ 5x or more')
+Shot $sd '145-suggested-size-warning-unselected'
+$sd.Close(); $sd.Dispose(); Pump 300
+
+# --- Family rules: three lists, Reset, live preview ---
+$decl = [Activator]::CreateInstance([Collections.Generic.List[string]])
+$defRules = $frT.GetMethod('Defaults').Invoke($null, @())
+$rd = [Activator]::CreateInstance($rdT, [object[]]@($entsRaw, $decl, $defRules)); (NA $rd) | Out-Null; $rd.Show($f); Pump 3500
+$tbs = @(AllCtl17 $rd | ? { $_ -is [System.Windows.Forms.TextBox] })
+V17Check ('Family rules: three multiline word lists (' + (($tbs | % { $_.AccessibleName }) -join ' | ') + ')') ($tbs.Count -eq 3 -and @($tbs | ? { $_.Multiline }).Count -eq 3)
+$tIgn = FieldRaw $rd '_ignore'; $tSpl = FieldRaw $rd '_split'; $tTog = FieldRaw $rd '_together'; $sum = FieldRaw $rd '_sum'; $chg = FieldRaw $rd '_changes'
+V17Check 'the defaults are shown: ignore has SHS, split has Escort, kept together is empty' ($tIgn.Text -match 'SHS' -and $tSpl.Text -match 'Escort' -and $tTog.Text.Trim().Length -eq 0)
+V17Check ('the preview says what the suggestions are now (' + $sum.Text + ')') ($sum.Text -match 'Suggested families now: \d+')
+Shot $rd '146-family-rules'
+$tTog.Text = 'Lancer = Falcon'; Pump 2500
+V17Check ('live preview after a kept-together pair: ' + $chg.Items.Count + ' change line(s); ' + $sum.Text) ($chg.Items.Count -ge 1 -and $sum.Text -match '\d+ change')
+Shot $rd '147-family-rules-live-preview'
+$tTog.Text = 'Lancer = Lancer Mini'; Pump 2500
+V17Check 'a pair that differs in a word that splits (Mini) is refused and the preview says so' (@($chg.Items | ? { [string]$_ -like '*refused*' }).Count -ge 1)
+$rs = FindButton $rd 'Reset to defaults'; $rs.PerformClick(); Pump 2500
+V17Check ('Reset to defaults empties the pair and the preview returns to no change (' + $sum.Text + ')') ($tTog.Text.Trim().Length -eq 0 -and $sum.Text -match 'no change')
+V17Check ('Family rules: sizable border, maximize box, no minimize box, minimum size (' + $rd.MinimumSize + ')') ($rd.FormBorderStyle -eq 'Sizable' -and $rd.MaximizeBox -and -not $rd.MinimizeBox -and -not $rd.MinimumSize.IsEmpty)
+$rd.Size = New-Object System.Drawing.Size 1000, 640; Pump 300
+$h0 = $tIgn.Height; MaxOff17 $rd; $rd.WindowState = 'Maximized'; Pump 900
+V17Check ('Family rules: maximized, the lists follow (' + $h0 + ' -> ' + $tIgn.Height + ' px high)') ($rd.WindowState -eq 'Maximized' -and $tIgn.Height -gt $h0)
+Shot $rd '148-family-rules-maximized'
+$rd.WindowState = 'Normal'; Pump 400
+$spl = $rd.Controls.Find('familyRules', $true)[0]; $spl.SplitterDistance = $spl.SplitterDistance + 80; Pump 300; $shareK = $spl.Share
+$rsz = $rd.Size
+$rd.Close(); $rd.Dispose(); Pump 400
+$rd = [Activator]::CreateInstance($rdT, [object[]]@($entsRaw, $decl, $defRules)); (NA $rd) | Out-Null; $rd.Show($f); Pump 1500
+$spl = $rd.Controls.Find('familyRules', $true)[0]; $storedR = @($s.DialogPlaces | Where-Object { $_.Key -eq 'FamilyRulesDialog' })
+V17Check ('Family rules: size and splitter remembered (' + $rsz + ' -> ' + $rd.Size + ', splitter ' + $shareK + ' -> ' + $spl.Share + ' permille)') ($rd.Size -eq $rsz -and [Math]::Abs($spl.Share - $shareK) -le 15 -and $storedR.Count -eq 1)
+$rd.Size = New-Object System.Drawing.Size 900, 600; $rd.Close(); $rd.Dispose(); Pump 300
+
+# --- both new dialogs over a normal and over a minimized owner (modal, as in the app: a timer reads the bounds and closes it) ---
+function ModalBounds17($dlg, $owner) {
+  $script:mbRes = $null; $script:mbDlg = $dlg
+  $script:mbT = New-Object System.Windows.Forms.Timer; $script:mbT.Interval = 500
+  $script:mbT.Add_Tick({ $script:mbT.Stop(); $script:mbRes = $script:mbDlg.Bounds; $script:mbDlg.DialogResult = [System.Windows.Forms.DialogResult]::Cancel })
+  $dlg.Opacity = 0; $script:mbT.Start(); [void]$dlg.ShowDialog($owner); $script:mbT.Dispose(); $dlg.Dispose(); $script:mbRes }
+function WantOver($ob, $d) { $x = $ob.X + [int][Math]::Floor(($ob.Width - $d.Width) / 2); $y = $ob.Y + [int][Math]::Floor(($ob.Height - $d.Height) / 2)
+  $wa = [System.Windows.Forms.Screen]::FromRectangle($ob).WorkingArea; New-Object System.Drawing.Point ([Math]::Max($wa.X, [Math]::Min($x, $wa.X + $wa.Width - $d.Width))), ([Math]::Max($wa.Y, [Math]::Min($y, $wa.Y + $wa.Height - $d.Height))) }
+$f.Opacity = 0; $f.Location = New-Object System.Drawing.Point 500, 150; Pump 600
+$ob = $f.Bounds
+$b1 = ModalBounds17 ([Activator]::CreateInstance($sdT, [object[]]@(,$allProps))) $f; $w1 = WantOver $ob $b1
+V17Check ('Suggested families over a normal window: centred on it (at ' + $b1.Location + ', want ' + $w1 + ')') ([Math]::Abs($b1.Left - $w1.X) -le 2 -and [Math]::Abs($b1.Top - $w1.Y) -le 2)
+$b2 = ModalBounds17 ([Activator]::CreateInstance($rdT, [object[]]@($entsRaw, $decl, $defRules))) $f; $w2 = WantOver $ob $b2
+V17Check ('Family rules over a normal window: centred on it (at ' + $b2.Location + ', want ' + $w2 + ')') ([Math]::Abs($b2.Left - $w2.X) -le 2 -and [Math]::Abs($b2.Top - $w2.Y) -le 2)
+$f.WindowState = 'Minimized'; Pump 900
+$rb = $f.RestoreBounds
+$b1 = ModalBounds17 ([Activator]::CreateInstance($sdT, [object[]]@(,$allProps))) $f; $w1 = WantOver $rb $b1
+V17Check ('Suggested families over a minimized window: centred on its restore position ' + $rb + ' (at ' + $b1.Location + ', want ' + $w1 + ')') ([Math]::Abs($b1.Left - $w1.X) -le 2 -and [Math]::Abs($b1.Top - $w1.Y) -le 2 -and -not ($b1.Left -eq 0 -and $b1.Top -eq 0))
+$b2 = ModalBounds17 ([Activator]::CreateInstance($rdT, [object[]]@($entsRaw, $decl, $defRules))) $f; $w2 = WantOver $rb $b2
+V17Check ('Family rules over a minimized window: at ' + $b2.Location + ', want ' + $w2) ([Math]::Abs($b2.Left - $w2.X) -le 2 -and [Math]::Abs($b2.Top - $w2.Y) -le 2 -and -not ($b2.Left -eq 0 -and $b2.Top -eq 0))
+$f.WindowState = 'Normal'; Pump 1200; $f.Opacity = 1; $f.Location = New-Object System.Drawing.Point -20000, 100; Pump 500
+
+# --- Duplicates: right-click "Add to <Family>" after Kill, and the Add to family... picker ---
+foreach ($n in 'Zephyr 2', 'Orion 3') { Fx17 $n $null }
+Fx17 'Zephyr' 'Zephyr line'; Fx17 'Orion' 'Orion A'; Fx17 'Orion 2' 'Orion B'
+Call $f 'RefreshIndex' @(); Pump 6000
+Call $f 'ShowTab' @('dup'); Pump 4000
+$dg = (Get $f '_dupGrid').psobject.BaseObject
+function DupRowOf17($name) { foreach ($r in $dg.Rows) { $t = $r.Tag; if ($t -ne $null -and $t.GetType().Name -eq 'DupRow' -and $t.E.Name -eq $name) { return $r } }; $null }
+function MenuFor17($name) {
+  $r = DupRowOf17 $name; if ($r -eq $null) { return $null }
+  $dg.ClearSelection(); $r.Selected = $true; $dg.CurrentCell = $r.Cells[0]; Pump 300
+  $m = $dg.ContextMenuStrip; $ce = New-Object System.ComponentModel.CancelEventArgs
+  [System.Windows.Forms.ToolStripDropDown].GetMethod('OnOpening', $BF).Invoke($m, [object[]]@($ce.psobject.BaseObject)) | Out-Null
+  if ($ce.Cancel) { return $null }; $m }
+$mz = MenuFor17 'Zephyr 2'
+V17Check 'Duplicates lists Zephyr 2 and its right-click menu opens' ($mz -ne $null)
+$vis17 = @($mz.Items | ? { $_ -is [System.Windows.Forms.ToolStripMenuItem] -and $_.Available } | % { $_.Text })
+$ki = -1; $ai = -1; for ($i = 0; $i -lt $vis17.Count; $i++) { if ($vis17[$i] -like 'Kill the highlighted*') { $ki = $i }; if ($vis17[$i] -eq 'Add to Zephyr line') { $ai = $i } }
+V17Check ('the menu has "Add to Zephyr line" right after Kill (' + ($vis17 -join ' | ') + ')') ($ki -ge 0 -and $ai -eq $ki + 1)
+$addOne = @($mz.Items | ? { $_.Text -eq 'Add to Zephyr line' })[0]
+$addOne.PerformClick(); Pump 500
+$t = 0; while ($t -lt 30 -and ((Notes17 'Zephyr 2') -eq $null -or (Notes17 'Zephyr 2').userFamily -ne 'Zephyr line')) { Pump 500; $t++ }; Pump 2000
+V17Check 'one click put Zephyr 2 in Zephyr line (notes file userFamily)' ((Notes17 'Zephyr 2') -ne $null -and (Notes17 'Zephyr 2').userFamily -eq 'Zephyr line')
+Call $f 'Reload' @(); Pump 1500; Call $f 'ShowTab' @('dup'); Pump 3000
+$dg = (Get $f '_dupGrid').psobject.BaseObject
+$mo = MenuFor17 'Orion 3'
+V17Check 'the right-click menu opens for Orion 3 (which matches two families)' ($mo -ne $null)
+$vis17 = @($mo.Items | ? { $_ -is [System.Windows.Forms.ToolStripMenuItem] -and $_.Available } | % { $_.Text })
+V17Check ('Orion 3 matches two families: no one-click item, "Add to family..." is there (' + ($vis17 -join ' | ') + ')') (@($vis17 | ? { $_ -like 'Add to Orion*' }).Count -eq 0 -and @($vis17 | ? { $_ -like 'Add to family*' }).Count -eq 1)
+$script:pk = @{ Done = $false; Items = @(); Title = ''; Text = '' }
+$script:pkT = New-Object System.Windows.Forms.Timer; $script:pkT.Interval = 300
+$script:pkT.Add_Tick({
+  foreach ($x in @([System.Windows.Forms.Application]::OpenForms)) {
+    if ($x.Name -eq 'MergeDialog') {
+      $cb = @(AllCtl17 $x | ? { $_ -is [System.Windows.Forms.ComboBox] })[0]
+      $script:pk.Items = @($cb.Items | % { [string]$_ }); $script:pk.Title = $x.Text; $script:pk.Text = $cb.Text
+      Shot $x '149-add-to-family-picker' | Out-Null; $script:pk.Done = $true
+      $script:pkT.Stop(); $x.DialogResult = [System.Windows.Forms.DialogResult]::Cancel; return } } })
+$script:pkT.Start()
+@($mo.Items | ? { $_.Text -like 'Add to family*' })[0].PerformClick()
+$script:pkT.Stop()
+V17Check 'the Add to family... picker opened' ($script:pk.Done)
+$it = $script:pk.Items
+V17Check ('the picker lists the matching families first, then New family..., then the rest (' + ($it -join ' | ') + ')') ($it.Count -ge 3 -and ((@($it[0], $it[1]) | Sort-Object) -join ',') -eq 'Orion A,Orion B' -and $it[2] -like 'New family*')
+V17Check ('the picker starts on the first matching family (' + $script:pk.Text + ')') ($script:pk.Text -like 'Orion*')
+Call $f 'ShowTab' @('lib'); Pump 500
+
+# --- wording: never "tick" in anything the user reads ---
+$sdw = [Activator]::CreateInstance($sdT, [object[]]@(,$allProps)); $sdw.Opacity = 0; $rdw = [Activator]::CreateInstance($rdT, [object[]]@($entsRaw, $decl, $defRules)); $rdw.Opacity = 0
+$texts = @()
+foreach ($dd in $sdw, $rdw) { $texts += $dd.Text; foreach ($c in (AllCtl17 $dd)) { $texts += $c.Text; $texts += $c.AccessibleName; if ($c -is [System.Windows.Forms.DataGridView]) { foreach ($col in $c.Columns) { $texts += $col.HeaderText } } } }
+foreach ($mi in $dg.ContextMenuStrip.Items) { $texts += $mi.Text }
+$mstrip = @($f.Controls | ? { $_ -is [System.Windows.Forms.MenuStrip] })[0]; if ($mstrip -eq $null) { $mstrip = $f.MainMenuStrip }
+foreach ($ti in $mstrip.Items) { $texts += $ti.Text; if ($ti.DropDownItems) { foreach ($x in $ti.DropDownItems) { $texts += $x.Text } } }
+V17Check ('wording: "select" / "selected", never "tick", in the two dialogs, the Duplicates menu and the main menu (' + $texts.Count + ' texts read)') (@($texts | ? { $_ -match '(?i)\btick' }).Count -eq 0 -and @($texts | ? { $_ -eq 'Select' -or $_ -like 'Create selected*' -or $_ -eq 'Select all' }).Count -ge 3)
+$tools = @($mstrip.Items | ? { $_.Text -like '*Tools*' })[0]
+V17Check 'Tools menu has Suggested families... and Family rules...' ($tools -ne $null -and @($tools.DropDownItems | ? { $_.Text -like 'Suggested families*' }).Count -eq 1 -and @($tools.DropDownItems | ? { $_.Text -like 'Family rules*' }).Count -eq 1)
+$sdw.Dispose(); $rdw.Dispose()
+Remove-Item $f17 -Recurse -Force -ErrorAction SilentlyContinue
+Call $f 'RefreshIndex' @(); Pump 4000
+Call $f 'ShowTab' @('lib'); Pump 500
 Write-Host ("shots in $Out")
 $f.Close(); Pump 500
