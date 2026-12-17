@@ -1,0 +1,264 @@
+using System.Collections.Generic;
+using System.Linq;
+using SEBlueprintOrganizer.Core;
+
+namespace SEBlueprintOrganizer.Core.Tests
+{
+    static partial class Program
+    {
+        static BpEntry Bp18(string name, long ticks, int grids = 1, int blocks = 500, string size = "Large")
+        {
+            return new BpEntry
+            {
+                Name = name,
+                RelPath = "Ships/" + name,
+                Path = @"C:\bp\Ships\" + name,
+                SbcTicks = ticks,
+                Grids = grids,
+                Blocks = blocks,
+                GridSize = size,
+            };
+        }
+
+        static RootPlan Plan18(params BpEntry[] entries) { return RootFamilies.Build(entries); }
+
+        static RootRow Row18(RootFamily fam, string name) { return fam == null ? null : fam.Rows.FirstOrDefault(r => r.E.Name == name); }
+
+        static string Show18(RootRow r)
+        {
+            if (r == null) return "missing";
+            return (r.Selected ? "selected" : "unselected") + " | " + r.Status + " | " + r.Reason + " | " + r.Flag;
+        }
+
+        /// <summary>v18 A: roots, never-root words, digit and bracket tokens, the ignore list, the lone trailing I, game defaults and the shortest family name.</summary>
+        static void RootRuleTests()
+        {
+            var d = RootRules.Defaults();
+            Eq("v18 clean: SHS, TORCH and MOC drop, and the trailing copy number", "Beluga", RootRules.Clean("MOC - Beluga_1", d));
+            Eq("v18 clean: TORCH and Mk.III drop", "Warthog", RootRules.Clean("TORCH Warthog MK.III", d));
+            Eq("v18 clean: a lone trailing I drops, the copy number already did", "Pike", RootRules.Clean("Pike I_2", d));
+            Eq("v18 clean: Pike-I is the same pike", "Pike", RootRules.Clean("Pike-I", d));
+            Eq("v18 clean: II is already gone, and I is not stripped out of a word", "Pike", RootRules.Clean("Pike II", d));
+            Eq("v18 clean: Model X keeps its X", "Model X", RootRules.Clean("Model X", d));
+            Eq("v18 clean: Block V keeps its V", "Block V", RootRules.Clean("Block V", d));
+            Eq("v18 clean: a glued number stays", "Missile1", RootRules.Clean("Missile1", d));
+            Eq("v18 clean: a spaced number is a version mark", "Missile", RootRules.Clean("Missile 1", d));
+
+            var pike = RootRules.Parse("Pike I", d);
+            Eq("v18 Pike I: root pike, no variant", "pike|", pike.Root + "|" + pike.Variant);
+            Eq("v18 Model X: the X is the variant, not stripped", "model|x", RootRules.Parse("Model X", d).Root + "|" + RootRules.Parse("Model X", d).Variant);
+            Eq("v18 2 seater cargo rover: the digit is never the root", "seater|2 cargo rover", RootRules.Parse("2 seater cargo rover", d).Root + "|" + RootRules.Parse("2 seater cargo rover", d).Variant);
+            Eq("v18 3x3 bay: a digit-led token is never the root", "bay|3x3", RootRules.Parse("3x3 bay", d).Root + "|" + RootRules.Parse("3x3 bay", d).Variant);
+            Eq("v18 [SIM] Esprit: the bracket tag is never the root", "esprit|sim", RootRules.Parse("[SIM] Esprit", d).Root + "|" + RootRules.Parse("[SIM] Esprit", d).Variant);
+            Eq("v18 (Millitary) Pike: the bracket tag is a variant word", "pike|millitary", RootRules.Parse("(Millitary) Pike", d).Root + "|" + RootRules.Parse("(Millitary) Pike", d).Variant);
+            Eq("v18 Mini Rover: every never-root word joins", "mini rover|", RootRules.Parse("Mini Rover", d).Root + "|" + RootRules.Parse("Mini Rover", d).Variant);
+            Eq("v18 Mini Rover was not expanded into a wide root", false, RootRules.Parse("Mini Rover", d).Expanded);
+            Eq("v18 GAU-232: a trailing -number is a version mark, so the name is GAU", "GAU", RootRules.Clean("GAU-232", d));
+            Eq("v18 GAU-Hellfire is one token, not the prefix gau", "gau-hellfire|", RootRules.Parse("GAU-Hellfire", d).Root + "|" + RootRules.Parse("GAU-Hellfire", d).Variant);
+            Eq("v18 Small Grid 4415 is a game default", true, RootRules.Parse("Small Grid 4415", d).Skip);
+            Eq("v18 小型网格 is a game default", true, RootRules.Parse("小型网格", d).Skip);
+            Eq("v18 大型网格 is a game default", true, RootRules.Parse("大型网格", d).Skip);
+            Eq("v18 静态网格 is a game default", true, RootRules.Parse("静态网格", d).Skip);
+
+            var skipped = Plan18(Bp18("Small Grid 4415", 1), Bp18("Small Grid 999", 2), Bp18("小型网格", 3), Bp18("大型网格", 4), Bp18("静态网格", 5), Bp18("Large Grid", 6));
+            Eq("v18 game defaults are never a family", 0, skipped.Families.Count);
+
+            var beluga = Plan18(Bp18("SHS Beluga", 1), Bp18("TORCH Beluga", 2), Bp18("MOC - Beluga_1", 3), Bp18("TOG Beluga", 4));
+            var fb = beluga.ByRoot("beluga");
+            Eq("v18 Beluga: SHS, TORCH, MOC and TOG are one family", 4, fb == null ? 0 : fb.Count);
+            Eq("v18 Beluga: named after the shortest member", "Beluga", fb == null ? null : fb.Name);
+
+            var rover = Plan18(Bp18("Mini Rover", 2), Bp18("Mini Rover 2", 1));
+            var fr = rover.ByRoot("mini rover");
+            Eq("v18 Mini Rover: one joined root, not a wide family", true, fr != null && fr.Count == 2 && !fr.Wide && fr.Round == 1 && fr.Name == "Mini Rover");
+
+            var carrier = Plan18(Bp18("Heavy Carrier", 1, blocks: 800), Bp18("Carrier", 2));
+            var fc = carrier.ByRoot("carrier");
+            Eq("v18 Heavy is never the root, and the family takes the shortest name", true, fc != null && fc.Name == "Carrier" && fc.Count == 2);
+            Eq("v18 Heavy Carrier keeps the extra word as its variant", "heavy", Row18(fc, "Heavy Carrier") == null ? null : Row18(fc, "Heavy Carrier").Variant);
+
+            var pikeFam = Plan18(Bp18("Pike", 1), Bp18("Pike I", 2), Bp18("Pike I_2", 3), Bp18("Model X", 4), Bp18("Model", 5));
+            Eq("v18 Pike I joins Pike as the same variant", 3, pikeFam.ByRoot("pike").Rows.Count(r => r.Variant == ""));
+            Eq("v18 Model X stays a different variant from Model", "x", Row18(pikeFam.ByRoot("model"), "Model X").Variant);
+            Eq("v18 Model itself has an empty variant", "", Row18(pikeFam.ByRoot("model"), "Model").Variant);
+
+            var missile = Plan18(Bp18("Missile 1", 1), Bp18("Missile 2", 2), Bp18("Missile 3", 3), Bp18("Missile1", 4));
+            var fm = missile.ByRoot("missile");
+            Eq("v18 Missile 1/2/3 are one family", 3, fm.Count);
+            Eq("v18 Missile1 is its own root", true, missile.ByRoot("missile1") != null && missile.ByRoot("missile1").Count == 1);
+            Eq("v18 a numbered series starts unselected", true, fm.Rows.All(r => !r.Selected));
+            Eq("v18 the numbered-series note names 1 to 3 and says select", true, fm.Note != null && fm.Note.Contains("numbered series (1 to 3)") && fm.Note.Contains("select"));
+            Eq("v18 the series note is on the row reason", true, Row18(fm, "Missile 3").Reason.Contains("numbered series (1 to 3)") && Row18(fm, "Missile 3").Reason.StartsWith("newest"));
+
+            var settings = new AppSettings();
+            var fromNull = RootRules.From(settings);
+            Eq("v18 missing lists use the defaults", true, fromNull.IsNever("Mini") && fromNull.IsNever("Heavy") && fromNull.IsPrefix("GAU") && fromNull.IsPrefix("UEA") && fromNull.Ignores("SHS"));
+            settings.RootNeverWords = new List<string>();
+            var emptied = RootRules.From(settings);
+            Eq("v18 an emptied never-root list stays empty", "mini", RootRules.Parse("Mini Rover", emptied).Root);
+            settings.RootNeverWords = null;
+            settings.FamilyIgnoreWords = new List<string>();
+            Eq("v18 an emptied ignore list leaves SHS as a root", "shs", RootRules.Parse("SHS Warthog", RootRules.From(settings)).Root);
+            var saved = new AppSettings();
+            d.SaveTo(saved);
+            Eq("v18 saving the lists writes never-root and prefix, and leaves ignore words alone", true, saved.RootNeverWords.Any(w => w == "Heavy") && saved.RootPrefixTags.Any(w => w == "GAU") && saved.FamilyIgnoreWords == null);
+        }
+
+        /// <summary>v18 A: newest and most complete are both selected, with no 80% guard. Date ties use completeness. The rest are possible duplicates.</summary>
+        static void RootKeeperTests()
+        {
+            var beluga = Plan18(
+                Bp18("TORCH Beluga", 100, 10, 2825),
+                Bp18("SHS - Beluga", 150, 2, 2000),
+                Bp18("MOC - Beluga_1", 200, 2, 2414));
+            var fb = beluga.ByRoot("beluga");
+            Eq("v18 Beluga family name", "Beluga", fb.Name);
+            Eq("v18 Beluga is a round-1 family", true, fb.Suggested && fb.Round == 1 && !fb.Wide);
+            Eq("v18 Beluga newest is selected", "selected | " + RootFamilies.KeeperNewest + " | newest | newest is missing subgrids (2 vs 10)", Show18(Row18(fb, "MOC - Beluga_1")));
+            Eq("v18 Beluga most complete is selected, no 80% guard", "selected | " + RootFamilies.KeeperComplete + " | kept: most complete, 10 subgrids vs 2 in newest | ", Show18(Row18(fb, "TORCH Beluga")));
+            Eq("v18 Beluga the other copy is a possible duplicate, not for deletion", "unselected | " + RootFamilies.PossibleDuplicate + " | possible duplicate of TORCH Beluga / MOC - Beluga_1 | ", Show18(Row18(fb, "SHS - Beluga")));
+
+            var guard = Plan18(Bp18("Beluga", 200, 1, 100), Bp18("Beluga_2", 100, 5, 80));
+            Eq("v18 more subgrids still selected when the block counts are close", true, Row18(guard.ByRoot("beluga"), "Beluga_2").Selected && Row18(guard.ByRoot("beluga"), "Beluga_2").Status == RootFamilies.KeeperComplete);
+            Eq("v18 the newer thinner copy stays selected too", true, Row18(guard.ByRoot("beluga"), "Beluga").Selected && Row18(guard.ByRoot("beluga"), "Beluga").Status == RootFamilies.KeeperNewest);
+
+            var tied = Plan18(Bp18("Beluga", 100, 1, 100), Bp18("Beluga_2", 100, 4, 100));
+            Eq("v18 a date tie falls back to completeness: one keeper", "selected | " + RootFamilies.KeeperNewest + " | newest | ", Show18(Row18(tied.ByRoot("beluga"), "Beluga_2")));
+            Eq("v18 the thinner copy on the same date is a possible duplicate", "unselected | " + RootFamilies.PossibleDuplicate + " | possible duplicate of Beluga_2 | ", Show18(Row18(tied.ByRoot("beluga"), "Beluga")));
+
+            var blocks = Plan18(Bp18("Beluga", 200, 2, 400), Bp18("Beluga_2", 100, 2, 900));
+            Eq("v18 more blocks at the same grid count is not selected", "unselected | " + RootFamilies.PossibleDuplicate + " | possible duplicate of Beluga | older copy has more blocks (900 vs 400), not selected", Show18(Row18(blocks.ByRoot("beluga"), "Beluga_2")));
+            Eq("v18 the newest stays the only keeper when the grids match", true, Row18(blocks.ByRoot("beluga"), "Beluga").Selected && !Row18(blocks.ByRoot("beluga"), "Beluga_2").Selected);
+
+            var bentus = Plan18(Bp18("Bentus even", 100, 19, 5000), Bp18("Bentus even_1", 200, 1, 2000));
+            var fe = bentus.ByRoot("bentus");
+            Eq("v18 Bentus even: one family, newest and most complete", true, fe.Count == 2 && fe.Name == "Bentus even" && Row18(fe, "Bentus even").Selected && Row18(fe, "Bentus even").Status == RootFamilies.KeeperComplete && Row18(fe, "Bentus even_1").Status == RootFamilies.KeeperNewest);
+            Eq("v18 Bentus even reason", "kept: most complete, 19 subgrids vs 1 in newest", Row18(fe, "Bentus even").Reason);
+
+            var warthog = Plan18(Bp18("TORCH Warthog MK.III", 100, 23, 4000), Bp18("Warthog_2", 200, 18, 3793));
+            var fw = warthog.ByRoot("warthog");
+            Eq("v18 Warthog: one family named Warthog", true, fw.Count == 2 && fw.Name == "Warthog");
+            Eq("v18 Warthog most complete", RootFamilies.KeeperComplete, Row18(fw, "TORCH Warthog MK.III").Status);
+            Eq("v18 Warthog newest", RootFamilies.KeeperNewest, Row18(fw, "Warthog_2").Status);
+
+            var grids = Plan18(Bp18("Warthog", 300, 2, 500, "Large"), Bp18("Warthog_2", 200, 2, 500, "Large"), Bp18("Warthog_3", 250, 2, 500, "Small"), Bp18("Warthog_4", 100, 2, 500, "Small"));
+            var fg = grids.ByRoot("warthog");
+            Eq("v18 a different grid is unselected", "unselected | " + RootFamilies.Different + " | different grid (Small vs large), shares the name | ", Show18(Row18(fg, "Warthog_3")));
+            Eq("v18 an older different grid is a possible duplicate of that one", "unselected | " + RootFamilies.PossibleDuplicate + " | possible duplicate of Warthog_3 (different grid (Small vs large), shares the name) | ", Show18(Row18(fg, "Warthog_4")));
+            Eq("v18 the large copies stay a normal pair", true, Row18(fg, "Warthog").Selected && Row18(fg, "Warthog").Status == RootFamilies.KeeperNewest);
+
+            var sized = Plan18(Bp18("Bentus", 300, 1, 500), Bp18("Bentus_2", 200, 1, 480), Bp18("Bentus_3", 100, 1, 40));
+            Eq("v18 a 5x block count joins unselected", "unselected | " + RootFamilies.Different + " | different size (40 blocks vs about 480), shares the name | ", Show18(Row18(sized.ByRoot("bentus"), "Bentus_3")));
+            Eq("v18 the close copies are not marked different", true, Row18(sized.ByRoot("bentus"), "Bentus").Flag == null && Row18(sized.ByRoot("bentus"), "Bentus_2").Reason.StartsWith("possible duplicate"));
+
+            var mixed = Plan18(Bp18("Pike", 300, 1, 500, "Large"), Bp18("Pike_2", 200, 1, 500, "Mixed"));
+            Eq("v18 Mixed is not a different grid", true, Row18(mixed.ByRoot("pike"), "Pike").Selected && Row18(mixed.ByRoot("pike"), "Pike_2").Status == RootFamilies.PossibleDuplicate && Row18(mixed.ByRoot("pike"), "Pike_2").Reason == "possible duplicate of Pike");
+
+            var already = Bp18("Beluga", 2, 2, 100);
+            already.UserFamily = "Beluga";
+            var with = Plan18(already, Bp18("Beluga_2", 1, 2, 100));
+            Eq("v18 a blueprint already in a family is still grouped", 2, with.ByRoot("beluga").Count);
+
+            var lone = Plan18(Bp18("Oddball", 1));
+            Eq("v18 a single blueprint is not a new family", true, !lone.ByRoot("oddball").Suggested && lone.ByRoot("oddball").Round == 0);
+
+            var member = Bp18("Wing ship", 5);
+            member.UserFamily = "SHS Oddball";
+            var offered = Plan18(Bp18("Oddball", 1), member);
+            var fo = offered.ByRoot("oddball");
+            Eq("v18 a single blueprint is offered to the family with the same root", true, fo.Suggested && fo.Round == 2 && fo.Existing == "SHS Oddball");
+            Eq("v18 the offer is selected and says offered to join", "selected | " + RootFamilies.Offered + " | offered to join \"SHS Oddball\" | ", Show18(fo.Rows[0]));
+
+            var inside = Bp18("Oddball", 1);
+            inside.UserFamily = "SHS Oddball";
+            var other = Bp18("Wing ship", 5);
+            other.UserFamily = "SHS Oddball";
+            var notOffered = Plan18(inside, other);
+            Eq("v18 a blueprint already in that family is not offered again", true, !notOffered.ByRoot("oddball").Suggested && notOffered.ByRoot("oddball").Existing == null);
+        }
+
+        /// <summary>v18 A: wide roots and prefix tags become two-word families. A second root is flagged only for the blueprint's own first word, or a family of 3 or more.</summary>
+        static void RootWideTests()
+        {
+            var wide = Plan18(
+                Bp18("Acme Alpha", 6), Bp18("Acme Alpha_2", 5), Bp18("Acme Beta", 4),
+                Bp18("Acme Gamma", 3), Bp18("Acme Delta", 2), Bp18("Acme Epsilon", 1));
+            Eq("v18 a wide root does not stay one family", null, wide.ByRoot("acme"));
+            var alpha = wide.ByRoot("acme alpha");
+            Eq("v18 the repeated two-word root is a round-2 family", true, alpha != null && alpha.Suggested && alpha.Wide && alpha.Round == 2 && alpha.Count == 2 && alpha.Name == "Acme Alpha");
+            Eq("v18 a two-word root seen once is not a new family", true, !wide.ByRoot("acme beta").Suggested && wide.ByRoot("acme beta").Round == 0);
+
+            var gau = Plan18(Bp18("GAU", 4), Bp18("GAU_2", 3), Bp18("GAU Turret", 2), Bp18("GAU Turret_2", 1));
+            var plain = gau.ByRoot("gau");
+            var turret = gau.ByRoot("gau turret");
+            Eq("v18 a prefix expands below the wide threshold", true, turret != null && turret.Wide && turret.Suggested && turret.Round == 2 && turret.Count == 2);
+            Eq("v18 GAU and GAU_2 stay on the one-word root", true, plain != null && plain.Count == 2 && !plain.Wide && plain.Round == 1 && plain.Name == "GAU");
+            var hyphen = Plan18(Bp18("GAU-Hellfire", 1), Bp18("GAU Turret", 2));
+            Eq("v18 GAU-Hellfire does not join the GAU prefix family", 1, hyphen.ByRoot("gau-hellfire").Count);
+            Eq("v18 GAU-Hellfire is not expanded as the prefix", null, hyphen.ByRoot("gau"));
+
+            var rules = RootRules.Defaults();
+            rules.Prefix.Add("Acme");
+            var rows = new List<BpEntry>
+            {
+                Bp18("Acme", 10), Bp18("Acme_2", 9), Bp18("Acme Beluga", 8),
+                Bp18("Beluga", 7), Bp18("Beluga_2", 6), Bp18("Beluga_3", 5),
+                Bp18("Beluga Acme wing", 4), Bp18("Beluga cargo bay", 3),
+                Bp18("Cargo one", 3), Bp18("Cargo two", 2), Bp18("Cargo three", 1),
+            };
+            var plan = RootFamilies.Build(rows, rules);
+            var both = Row18(plan.ByRoot("acme beluga"), "Acme Beluga");
+            Eq("v18 Acme Beluga flags acme (its first word) and beluga (3 or more)", "also contains root: acme, beluga", both == null ? null : both.Also);
+            Eq("v18 the main family still wins", "acme beluga", plan.ByRoot("acme beluga").Root);
+            Eq("v18 Beluga Acme wing does not flag a two-member root that is not its first word", null, Row18(plan.ByRoot("beluga"), "Beluga Acme wing").Also);
+            Eq("v18 Beluga cargo bay flags cargo, which has 3 members", "also contains root: cargo", Row18(plan.ByRoot("beluga"), "Beluga cargo bay").Also);
+            var alsoAcme = plan.ByRoot("acme").AlsoRows.FirstOrDefault(r => r.E.Name == "Acme Beluga");
+            Eq("v18 the other family gets an unselected multi-family row", true, alsoAcme != null && !alsoAcme.Selected && alsoAcme.Secondary && alsoAcme.Status == RootFamilies.AlsoIn && alsoAcme.Flag == "multi-family");
+            Eq("v18 the multi-family reason names the main family", "multi-family: it also contains the root \"acme\"; its main family is \"Acme Beluga\"", alsoAcme == null ? null : alsoAcme.Reason);
+            Eq("v18 a multi-family row does not change the other family's members", 2, plan.ByRoot("acme").Count);
+            Eq("v18 beluga also lists the shared blueprint", true, plan.ByRoot("beluga").AlsoRows.Any(r => r.E.Name == "Acme Beluga" && r.Reason.Contains("\"beluga\"") && r.Reason.Contains("\"Acme Beluga\"")));
+        }
+
+        /// <summary>v18 A: id notes from ids already on the entry. A shared core id is the same build. A loose id only notes a docked grid.</summary>
+        static void RootIdNoteTests()
+        {
+            var alpha = Bp18("Alpha ship", 2);
+            var beta = Bp18("Beta ship", 1);
+            alpha.CoreGridIds = "10,11";
+            beta.CoreGridIds = "11,12";
+            var shared = Plan18(alpha, beta);
+            Eq("v18 a shared core id is the same build", true, shared.IdGroups.Count == 1 && shared.IdGroups[0].SameBuild);
+            Eq("v18 the core note names the other blueprint", "shares a grid ID with Beta ship", shared.Primary.First(r => r.E == alpha).IdNote);
+            Eq("v18 the other side names this one", "shares a grid ID with Alpha ship", shared.Primary.First(r => r.E == beta).IdNote);
+            Eq("v18 a shared id does not merge the two names into one family", true, shared.ByRoot("alpha") != null && shared.ByRoot("beta") != null);
+
+            var one = Bp18("Beluga", 2);
+            var two = Bp18("Beluga", 1);
+            one.Path = @"C:\bp\a";
+            two.Path = @"C:\bp\b";
+            one.CoreGridIds = "1";
+            two.CoreGridIds = "1";
+            var sameName = Plan18(one, two);
+            Eq("v18 two copies with the same name still note each other", true, sameName.Primary.All(r => r.IdNote == "shares a grid ID with Beluga"));
+
+            var gamma = Bp18("Gamma", 2);
+            var delta = Bp18("Delta", 1);
+            gamma.LooseGridIds = "50";
+            delta.LooseGridIds = "50";
+            var docked = Plan18(gamma, delta);
+            Eq("v18 a shared loose id is only a docked grid", true, docked.Primary.All(r => r.IdNote == "carries the same docked grid") && docked.IdGroups.Count == 1 && !docked.IdGroups[0].SameBuild);
+
+            var host = Bp18("Host", 2);
+            var dock = Bp18("Dock", 1);
+            host.CoreGridIds = "77";
+            dock.LooseGridIds = "77";
+            var cross = Plan18(host, dock);
+            Eq("v18 a loose id that is someone else's core is a docked note on the holder only", "carries the same docked grid", cross.Primary.First(r => r.E == dock).IdNote);
+            Eq("v18 the core owner is not a same-build match from that id", null, cross.Primary.First(r => r.E == host).IdNote);
+            Eq("v18 that pair is not a same-build group", true, cross.IdGroups.Count == 1 && !cross.IdGroups[0].SameBuild && cross.IdGroups[0].Members.Count == 2);
+
+            var quiet = Plan18(Bp18("Quiet", 1), Bp18("Quiet_2", 2));
+            Eq("v18 no shared id adds nothing", true, quiet.IdGroups.Count == 0 && quiet.Primary.All(r => r.IdNote == null));
+        }
+    }
+}

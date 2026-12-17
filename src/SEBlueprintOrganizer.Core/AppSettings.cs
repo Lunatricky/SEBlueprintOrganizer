@@ -59,6 +59,10 @@ namespace SEBlueprintOrganizer.Core
         [DataMember(Order = 27, EmitDefaultValue = false)] public List<string> FamilySplitWords;
         /// <summary>v17 C: Family rules, "Name A = Name B" pairs that are one family anyway (null = none).</summary>
         [DataMember(Order = 28, EmitDefaultValue = false)] public List<string> FamilyKeepTogether;
+        /// <summary>v18: words that are never a family root (null = the defaults, RootRules.DefaultNever). An emptied list stays empty. Saving it never changes a family.</summary>
+        [DataMember(Order = 29, EmitDefaultValue = false)] public List<string> RootNeverWords;
+        /// <summary>v18: prefix tags (GAU, UEA, …) whose families use a two-word root (null = the defaults). An emptied list stays empty.</summary>
+        [DataMember(Order = 30, EmitDefaultValue = false)] public List<string> RootPrefixTags;
 
         public string HistoryRoot
         {

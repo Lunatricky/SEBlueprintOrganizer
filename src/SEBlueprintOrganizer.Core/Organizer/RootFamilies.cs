@@ -1,0 +1,451 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace SEBlueprintOrganizer.Core
+{
+    /// <summary>v18: one blueprint in a root family.</summary>
+    public class RootRow
+    {
+        public BpEntry E;
+        public string Variant = "";
+        public bool Selected;
+        /// <summary>keeper (newest), keeper (most complete), possible duplicate, different (unselected), also in this family, offered to join.</summary>
+        public string Status;
+        /// <summary>The one short reason shown for the row.</summary>
+        public string Reason;
+        /// <summary>A second look that does not change the status (missing subgrids, more blocks, multi-family).</summary>
+        public string Flag;
+        /// <summary>"also contains root: …" when another root on the same name is worth a flag. The main family still wins.</summary>
+        public string Also;
+        /// <summary>Set for a row that was added under a second family. It is not a member of that family.</summary>
+        public bool Secondary;
+        /// <summary>Filled by <see cref="RootFamilies.AttachIds"/>: "shares a grid ID with …" or "carries the same docked grid".</summary>
+        public string IdNote;
+    }
+
+    /// <summary>v18: one root, named after its shortest member. A single blueprint is not a new family; it is only offered to an existing one.</summary>
+    public class RootFamily
+    {
+        public string Name;
+        public string Root;
+        /// <summary>The root was widened to two words (a prefix tag, or a wide root whose members mostly differ after it).</summary>
+        public bool Wide;
+        /// <summary>Shown in the guided steps. A lone blueprint with nowhere to go is not suggested.</summary>
+        public bool Suggested;
+        /// <summary>The existing family a lone blueprint is offered to. Null when this would be a new family.</summary>
+        public string Existing;
+        /// <summary>1 = a strong root (round 1). 2 = a wide / prefix root, or a leftover offered to a family. 0 = not suggested.</summary>
+        public int Round;
+        public string Note;
+        public List<RootRow> Rows = new List<RootRow>();
+        /// <summary>Blueprints whose main family is elsewhere, flagged because they also carry this root.</summary>
+        public List<RootRow> AlsoRows = new List<RootRow>();
+        public int Count { get { return Rows.Count; } }
+    }
+
+    /// <summary>v18: blueprints that share a grid id.</summary>
+    public class RootIdGroup
+    {
+        /// <summary>True when they share a core grid (same build). False when they only share a docked grid.</summary>
+        public bool SameBuild;
+        public List<BpEntry> Members = new List<BpEntry>();
+        public string Note;
+    }
+
+    /// <summary>v18: the read-only plan. Nothing here writes a blueprint, a notes file or a family.</summary>
+    public class RootPlan
+    {
+        public RootRules Rules;
+        public List<RootFamily> Families = new List<RootFamily>();
+        public List<RootIdGroup> IdGroups = new List<RootIdGroup>();
+
+        public RootFamily ByRoot(string root)
+        {
+            return Families.FirstOrDefault(f => string.Equals(f.Root, root, StringComparison.OrdinalIgnoreCase));
+        }
+
+        public IEnumerable<RootRow> Primary { get { return Families.SelectMany(f => f.Rows); } }
+    }
+
+    /// <summary>
+    /// v18 A/B: the guided-cleanup rules. One family per root, named after the shortest member name. No station/ship split.
+    /// In each variant the newest copy and the most complete one (more subgrids, blocks only as the tie-break) are both
+    /// selected, with no 80% guard; a date tie falls back to completeness. The rest are possible duplicates and are never
+    /// selected for deletion. A different grid size, or a block count 5x off the main variant, joins unselected with a note.
+    /// The numbered-series note stays. Grid ids are attached when the index already has them (<see cref="AttachIds"/>).
+    /// </summary>
+    public static class RootFamilies
+    {
+        public const string KeeperNewest = "keeper (newest)";
+        public const string KeeperComplete = "keeper (most complete)";
+        public const string PossibleDuplicate = "possible duplicate";
+        public const string Different = "different (unselected)";
+        public const string AlsoIn = "also in this family";
+        public const string Offered = "offered to join";
+        public const int BlockFactor = 5;
+
+        class Item
+        {
+            public BpEntry E;
+            public RootName Name;
+            public string Diff;
+        }
+
+        /// <summary>The plan for these blueprints. <paramref name="rules"/> null uses <see cref="RootRules.Defaults"/>. Existing families are read from <paramref name="entries"/> unless passed in.</summary>
+        public static RootPlan Build(IList<BpEntry> entries, RootRules rules = null, IList<UserFamily> families = null)
+        {
+            rules = rules ?? RootRules.Defaults();
+            var plan = new RootPlan { Rules = rules };
+            var items = new List<Item>();
+            foreach (var e in entries ?? new BpEntry[0])
+            {
+                if (e == null || e.Error != null) continue;
+                var name = RootRules.Parse(e.Name, rules);
+                if (name.Skip) continue;
+                items.Add(new Item { E = e, Name = name });
+            }
+            ExpandWide(items, rules);
+
+            var fams = new List<RootFamily>();
+            foreach (var g in items.GroupBy(i => i.Name.Root, StringComparer.Ordinal))
+            {
+                var list = g.ToList();
+                var fam = new RootFamily { Root = g.Key, Wide = list.Any(i => i.Name.Expanded), Name = ShortestName(list, rules) };
+                Fill(fam, list);
+                fams.Add(fam);
+            }
+            var user = families ?? UserFamilies.Build(entries);
+            foreach (var fam in fams) Decide(fam, user, rules);
+            FlagOthers(fams, items);
+            plan.Families = fams.OrderByDescending(f => f.Suggested).ThenByDescending(f => f.Count).ThenBy(f => f.Name, StringComparer.OrdinalIgnoreCase).ToList();
+            AttachIds(plan);
+            return plan;
+        }
+
+        /// <summary>
+        /// A shared core id (main grid, or a subgrid on a rotor, piston, hinge or wheel) is the same build.
+        /// A shared loose id only notes "carries the same docked grid". No shared id adds nothing.
+        /// </summary>
+        public static void AttachIds(RootPlan plan)
+        {
+            if (plan == null) return;
+            plan.IdGroups.Clear();
+            var rows = plan.Primary.Where(r => r.E != null).ToList();
+            foreach (var r in rows) r.IdNote = null;
+            var parent = new Dictionary<BpEntry, BpEntry>();
+            Func<BpEntry, BpEntry> find = null;
+            find = e => { BpEntry p; if (!parent.TryGetValue(e, out p) || ReferenceEquals(p, e)) return e; return parent[e] = find(p); };
+            Action<BpEntry, BpEntry> unite = (a, b) => { var pa = find(a); var pb = find(b); if (!ReferenceEquals(pa, pb)) parent[pb] = pa; };
+            foreach (var r in rows) parent[r.E] = r.E;
+
+            var coreOf = new Dictionary<string, List<RootRow>>(StringComparer.Ordinal);
+            var looseOf = new Dictionary<string, List<RootRow>>(StringComparer.Ordinal);
+            foreach (var r in rows)
+            {
+                AddIds(coreOf, r, r.E.CoreGridIds);
+                AddIds(looseOf, r, r.E.LooseGridIds);
+            }
+            foreach (var kv in coreOf)
+            {
+                if (kv.Value.Count < 2) continue;
+                for (int i = 1; i < kv.Value.Count; i++) unite(kv.Value[0].E, kv.Value[i].E);
+            }
+            var same = new Dictionary<BpEntry, List<BpEntry>>();
+            foreach (var r in rows)
+            {
+                var p = find(r.E);
+                List<BpEntry> list;
+                if (!same.TryGetValue(p, out list)) { list = new List<BpEntry>(); same[p] = list; }
+                if (!list.Contains(r.E)) list.Add(r.E);
+            }
+            foreach (var kv in same)
+            {
+                if (kv.Value.Count < 2) continue;
+                var names = kv.Value.Select(e => e.Name).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
+                plan.IdGroups.Add(new RootIdGroup { SameBuild = true, Members = kv.Value.ToList(), Note = "shares a grid ID with " + string.Join(", ", names.ToArray()) });
+                foreach (var r in rows)
+                {
+                    if (!kv.Value.Contains(r.E)) continue;
+                    var others = kv.Value.Where(e => !ReferenceEquals(e, r.E)).Select(e => e.Name).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
+                    if (others.Count > 0) r.IdNote = "shares a grid ID with " + string.Join(", ", others.ToArray());
+                }
+            }
+            var dockSeen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var kv in looseOf)
+            {
+                List<RootRow> coreRows;
+                coreOf.TryGetValue(kv.Key, out coreRows);
+                var holders = new List<BpEntry>();
+                foreach (var r in kv.Value) if (!holders.Contains(r.E)) holders.Add(r.E);
+                if (coreRows != null) foreach (var r in coreRows) if (!holders.Contains(r.E)) holders.Add(r.E);
+                if (holders.Count < 2) continue;
+                var looseOnly = new List<RootRow>();
+                foreach (var r in kv.Value)
+                {
+                    if (r.IdNote != null) continue;
+                    bool other = false;
+                    foreach (var h in holders)
+                        if (!ReferenceEquals(h, r.E) && !ReferenceEquals(find(h), find(r.E))) { other = true; break; }
+                    if (!other) continue;
+                    r.IdNote = "carries the same docked grid";
+                    if (!looseOnly.Contains(r)) looseOnly.Add(r);
+                }
+                if (looseOnly.Count == 0) continue;
+                var group = new List<BpEntry>();
+                foreach (var r in looseOnly) if (!group.Contains(r.E)) group.Add(r.E);
+                if (coreRows != null) foreach (var r in coreRows) if (!group.Contains(r.E) && looseOnly.Any(l => !ReferenceEquals(find(l.E), find(r.E)))) group.Add(r.E);
+                if (group.Count < 2) continue;
+                var key = string.Join("|", group.Select(e => e.Path ?? e.Name ?? "").OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToArray());
+                if (!dockSeen.Add(key)) continue;
+                plan.IdGroups.Add(new RootIdGroup { SameBuild = false, Members = group, Note = "carries the same docked grid" });
+            }
+        }
+
+        static void AddIds(Dictionary<string, List<RootRow>> map, RootRow row, string csv)
+        {
+            if (string.IsNullOrEmpty(csv)) return;
+            foreach (var id in csv.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                List<RootRow> list;
+                if (!map.TryGetValue(id, out list)) { list = new List<RootRow>(); map[id] = list; }
+                list.Add(row);
+            }
+        }
+
+        static void ExpandWide(List<Item> items, RootRules rules)
+        {
+            var expand = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var g in items.GroupBy(i => i.Name.Root, StringComparer.Ordinal))
+            {
+                var root = g.Key;
+                if (root.IndexOf(' ') >= 0) continue;
+                if (rules.IsPrefix(root)) { expand.Add(root); continue; }
+                var list = g.ToList();
+                if (list.Count < RootRules.WideMinMembers) continue;
+                var firsts = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var i in list)
+                {
+                    var v = i.Name.Variant ?? "";
+                    firsts.Add(v.Length == 0 ? "" : v.Split(' ')[0]);
+                }
+                if (firsts.Count >= RootRules.WideVariety * list.Count) expand.Add(root);
+            }
+            if (expand.Count == 0) return;
+            foreach (var i in items)
+            {
+                if (!expand.Contains(i.Name.Root)) continue;
+                i.Name = i.Name.ExpandFirst();
+            }
+        }
+
+        static string ShortestName(List<Item> items, RootRules rules)
+        {
+            string best = null;
+            foreach (var i in items)
+            {
+                var n = RootRules.Clean(i.E.Name, rules);
+                if (n.Length == 0) continue;
+                if (best == null || Shorter(n, best)) best = n;
+            }
+            return best ?? items[0].Name.Root;
+        }
+
+        static bool Shorter(string a, string b)
+        {
+            if (a.Length != b.Length) return a.Length < b.Length;
+            int wa = a.Split(' ').Length, wb = b.Split(' ').Length;
+            if (wa != wb) return wa < wb;
+            return string.Compare(a, b, StringComparison.OrdinalIgnoreCase) < 0;
+        }
+
+        static void Fill(RootFamily fam, List<Item> items)
+        {
+            var byVar = items.GroupBy(i => i.Name.Variant ?? "", StringComparer.Ordinal).ToList();
+            var main = byVar
+                .OrderByDescending(g => g.Count())
+                .ThenBy(g => g.Key.Length == 0 ? 0 : 1)
+                .ThenByDescending(g => g.Max(i => i.E.SbcTicks))
+                .First();
+            var mainEntries = main.Select(i => i.E).ToList();
+            var median = Median(mainEntries.Where(e => e.Blocks > 0).Select(e => e.Blocks).ToList());
+            var majority = Majority(mainEntries);
+            foreach (var i in items) i.Diff = DiffOf(i.E, majority, median);
+
+            var notes = new List<string>();
+            foreach (var vg in items.GroupBy(i => (i.Name.Variant ?? "") + "\n" + (i.Diff != null ? "D" : ""), StringComparer.Ordinal))
+            {
+                var list = vg.ToList();
+                var ordered = list.OrderByDescending(i => i.E.SbcTicks).ThenByDescending(i => i.E.Grids).ThenByDescending(i => i.E.Blocks).ThenBy(i => i.E.Name, StringComparer.OrdinalIgnoreCase).ToList();
+                var newest = ordered[0];
+                var best = newest;
+                foreach (var c in ordered)
+                    if (c.E.Grids > best.E.Grids || (c.E.Grids == best.E.Grids && c.E.Blocks > best.E.Blocks)) best = c;
+                bool moreGrids = best.E.Grids > newest.E.Grids;
+                bool moreBlocks = !moreGrids && !ReferenceEquals(best, newest);
+                var series = FamilyProposals.NumberedSeries(ordered.Select(i => i.E).ToList());
+                if (series != null && !notes.Contains(series)) notes.Add(series);
+                foreach (var i in ordered)
+                {
+                    var row = new RootRow { E = i.E, Variant = i.Name.Variant ?? "" };
+                    if (i.Diff != null)
+                    {
+                        row.Selected = false;
+                        if (ReferenceEquals(i, newest)) { row.Status = Different; row.Reason = i.Diff; }
+                        else { row.Status = PossibleDuplicate; row.Reason = "possible duplicate of " + newest.E.Name + " (" + i.Diff + ")"; }
+                    }
+                    else if (ReferenceEquals(i, newest))
+                    {
+                        row.Status = KeeperNewest;
+                        row.Selected = series == null;
+                        row.Reason = "newest";
+                        if (moreGrids) row.Flag = "newest is missing subgrids (" + newest.E.Grids + " vs " + best.E.Grids + ")";
+                    }
+                    else if (moreGrids && ReferenceEquals(i, best))
+                    {
+                        row.Status = KeeperComplete;
+                        row.Selected = series == null;
+                        row.Reason = "kept: most complete, " + best.E.Grids + " subgrids vs " + newest.E.Grids + " in newest";
+                    }
+                    else
+                    {
+                        row.Status = PossibleDuplicate;
+                        row.Selected = false;
+                        row.Reason = "possible duplicate of " + (moreGrids ? best.E.Name + " / " : "") + newest.E.Name;
+                        if (moreBlocks && ReferenceEquals(i, best)) row.Flag = "older copy has more blocks (" + best.E.Blocks + " vs " + newest.E.Blocks + "), not selected";
+                    }
+                    if (series != null) { row.Selected = false; row.Reason = row.Reason + "; " + series; }
+                    fam.Rows.Add(row);
+                }
+            }
+            if (notes.Count > 0) fam.Note = string.Join("; ", notes.ToArray());
+        }
+
+        static int Median(List<int> values)
+        {
+            if (values == null || values.Count == 0) return 0;
+            var a = values.ToList();
+            a.Sort();
+            return a[a.Count / 2];
+        }
+
+        static string Majority(List<BpEntry> main)
+        {
+            var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (var e in main)
+            {
+                var s = (e.GridSize ?? "").Trim();
+                if (s.Length == 0 || s.Equals("mixed", StringComparison.OrdinalIgnoreCase)) continue;
+                int n;
+                counts.TryGetValue(s, out n);
+                counts[s] = n + 1;
+            }
+            if (counts.Count == 0) return "";
+            int top = counts.Values.Max();
+            var newest = main.OrderByDescending(e => e.SbcTicks).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase).First();
+            var ns = (newest.GridSize ?? "").Trim();
+            if (ns.Length > 0 && counts.ContainsKey(ns) && counts[ns] == top) return ns.ToLowerInvariant();
+            return counts.Where(kv => kv.Value == top).Select(kv => kv.Key.ToLowerInvariant()).OrderBy(s => s, StringComparer.Ordinal).First();
+        }
+
+        static string DiffOf(BpEntry e, string majority, int median)
+        {
+            var s = (e.GridSize ?? "").Trim();
+            if (majority.Length > 0 && s.Length > 0 && !s.Equals("mixed", StringComparison.OrdinalIgnoreCase) && !s.Equals(majority, StringComparison.OrdinalIgnoreCase))
+                return "different grid (" + s + " vs " + majority.ToLowerInvariant() + "), shares the name";
+            if (e.Blocks > 0 && median > 0 && ((long)e.Blocks >= (long)BlockFactor * median || (long)median >= (long)BlockFactor * e.Blocks))
+                return "different size (" + e.Blocks + " blocks vs about " + median + "), shares the name";
+            return null;
+        }
+
+        static void Decide(RootFamily fam, IList<UserFamily> user, RootRules rules)
+        {
+            if (fam.Count >= 2)
+            {
+                fam.Suggested = true;
+                fam.Round = fam.Wide ? 2 : 1;
+                return;
+            }
+            if (fam.Count == 0) return;
+            var only = fam.Rows[0];
+            string join = null;
+            foreach (var f in user ?? new UserFamily[0])
+            {
+                if (f == null || f.Contains(only.E)) continue;
+                var parsed = RootRules.Parse(f.Name, rules);
+                if (!parsed.Skip && string.Equals(parsed.Root, fam.Root, StringComparison.Ordinal)) { join = f.Name; break; }
+            }
+            if (join == null) { fam.Suggested = false; fam.Round = 0; return; }
+            fam.Suggested = true;
+            fam.Existing = join;
+            fam.Round = 2;
+            only.Status = Offered;
+            only.Selected = true;
+            only.Reason = "offered to join \"" + join + "\"";
+            only.Flag = null;
+        }
+
+        /// <summary>
+        /// A second root on the same name is flagged only when it is the blueprint's own first word, or that other family
+        /// has 3 or more members. The row stays in its main family either way.
+        /// </summary>
+        static void FlagOthers(List<RootFamily> fams, List<Item> items)
+        {
+            var byEntry = new Dictionary<BpEntry, Item>();
+            foreach (var i in items) byEntry[i.E] = i;
+            var byRoot = new Dictionary<string, RootFamily>(StringComparer.Ordinal);
+            var size = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var f in fams)
+            {
+                if (f.Root.IndexOf(' ') >= 0 || f.Root.Length < 3 || AllDigits(f.Root)) continue;
+                byRoot[f.Root] = f;
+                size[f.Root] = f.Count;
+            }
+            foreach (var fam in fams)
+            {
+                foreach (var row in fam.Rows.ToList())
+                {
+                    Item item;
+                    if (!byEntry.TryGetValue(row.E, out item)) continue;
+                    var hits = new List<string>();
+                    var seen = new HashSet<string>(StringComparer.Ordinal);
+                    foreach (var token in item.Name.Tokens)
+                    {
+                        if (!seen.Add(token) || token == fam.Root) continue;
+                        int n;
+                        if (!size.TryGetValue(token, out n) || n < 2) continue;
+                        if (token != item.Name.First && n < 3) continue;
+                        hits.Add(token);
+                        RootFamily other;
+                        if (!byRoot.TryGetValue(token, out other)) continue;
+                        var rest = new List<string>();
+                        bool skipped = false;
+                        foreach (var t in item.Name.Tokens)
+                        {
+                            if (!skipped && t == token) { skipped = true; continue; }
+                            rest.Add(t);
+                        }
+                        other.AlsoRows.Add(new RootRow
+                        {
+                            E = row.E,
+                            Variant = string.Join(" ", rest.ToArray()),
+                            Selected = false,
+                            Secondary = true,
+                            Status = AlsoIn,
+                            Flag = "multi-family",
+                            Reason = "multi-family: it also contains the root \"" + token + "\"; its main family is \"" + fam.Name + "\"",
+                        });
+                    }
+                    if (hits.Count > 0) row.Also = "also contains root: " + string.Join(", ", hits.ToArray());
+                }
+            }
+        }
+
+        static bool AllDigits(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return false;
+            foreach (var c in s) if (!char.IsDigit(c)) return false;
+            return true;
+        }
+    }
+}

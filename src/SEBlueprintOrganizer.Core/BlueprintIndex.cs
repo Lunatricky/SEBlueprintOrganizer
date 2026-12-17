@@ -79,6 +79,15 @@ namespace SEBlueprintOrganizer.Core
         /// <summary>v9: projections held by a projector that is itself inside a projection (what "Clear nested projections" removes).</summary>
         [DataMember(Order = 22, EmitDefaultValue = false)] public int NestedProj;
 
+        /// <summary>v18: 1 when core and loose grid ids were read (0 = not yet). See CoreGrids.Version.</summary>
+        [DataMember(Order = 23, EmitDefaultValue = false)] public int CoreIdsV;
+        /// <summary>v18: EntityIds of the core grids (main grid plus rotor, piston, hinge and wheel subgrids), comma separated, sorted. Null when there are none.</summary>
+        [DataMember(Order = 24, EmitDefaultValue = false)] public string CoreGridIds;
+        /// <summary>v18: EntityIds of grids held by a connector, landing gear or merge block, comma separated, sorted. Null when there are none.</summary>
+        [DataMember(Order = 25, EmitDefaultValue = false)] public string LooseGridIds;
+        /// <summary>v18: EntityId of the largest core grid.</summary>
+        [DataMember(Order = 26, EmitDefaultValue = false)] public string MainGridId;
+
         uint[] _idValues; HashSet<string> _gridIdSet;
         public uint[] IdValues { get { return _idValues ?? (_idValues = BlockIdSketch.Decode(IdSketch)); } }
         public HashSet<string> GridIdSet { get { return _gridIdSet ?? (_gridIdSet = new HashSet<string>((GridIds ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))); } }
