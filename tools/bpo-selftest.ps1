@@ -761,6 +761,18 @@ $sjo = $sjBefore | ConvertFrom-Json; $sjo | Add-Member -NotePropertyName FamilyS
 $r = Run @('family', 'propose', '--name', 'corvette')
 $r2 = Run @('family', 'candidates', 'Fam17/corvette_2')
 Check "v17 declined (left unselected or taken out of a family): never suggested again, no one-click either" ($r.Code -eq 0 -and $r.Out -notmatch 'corvette_2' -and $r.Out -match '1 declined' -and $r2.Out -match 'No one-click') ($r.Out + $r2.Out)
+# v17 C: Family rules (words to ignore, words that split, names kept together) from settings.json
+foreach ($n in 'SHS Sloop', 'Sloop 2', 'Sloop Escort') { Copy-Item "$local\Ships\Bushy v2test" "$f17\$n" -Recurse; Remove-Item "$f17\$n\bpo-notes.json" -ErrorAction SilentlyContinue }
+$r = Run @('family', 'propose', '--name', 'sloop')
+Check "v17 C default lists: SHS is ignored (SHS Sloop + Sloop 2 = Sloop), Escort splits" ($r.Code -eq 0 -and $r.Out -match 'new family "Sloop"\s+2 blueprints' -and $r.Out -notmatch 'Sloop Escort') $r.Out
+$sjo | Add-Member -NotePropertyName FamilyKeepTogether -NotePropertyValue @('Sloop = Sloop Escort') -Force
+($sjo | ConvertTo-Json -Depth 8) | Set-Content $sj -Encoding UTF8
+$r = Run @('family', 'propose', '--name', 'sloop'); $r2 = Run @('family', 'rules')
+Check "v17 C kept together is refused when the names differ in a word that splits (Escort)" ($r.Out -match 'new family "Sloop"\s+2 blueprints' -and $r2.Code -eq 0 -and $r2.Out -match 'refused.*Sloop = Sloop Escort' -and $r2.Out -match 'Words to ignore:.*SHS.*\(defaults\)') ($r.Out + $r2.Out)
+$sjo | Add-Member -NotePropertyName FamilySplitWords -NotePropertyValue @() -Force
+($sjo | ConvertTo-Json -Depth 8) | Set-Content $sj -Encoding UTF8
+$r = Run @('family', 'propose', '--name', 'sloop'); $r2 = Run @('family', 'rules')
+Check "v17 C with no words that split, the pair is kept together (Sloop Escort joins Sloop); families untouched" ($r.Out -match 'new family "Sloop"\s+3 blueprints' -and $r2.Out -notmatch 'refused' -and $r2.Out -notmatch 'Words that split:.*\(defaults\)' -and -not (Test-Path "$f17\Sloop Escort\bpo-notes.json")) ($r.Out + $r2.Out)
 Set-Content $sj $sjBefore -NoNewline -Encoding UTF8
 Remove-Item $f17 -Recurse -Force
 $cmF = Get-Content (Join-Path $PSScriptRoot '..\src\SEBlueprintOrganizer\CliMore.cs') -Raw

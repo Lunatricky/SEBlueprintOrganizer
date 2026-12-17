@@ -71,6 +71,7 @@ namespace SEBlueprintOrganizer
         {
             S = s;
             DialogLayout.Settings = s;   // v15: dialog sizes and splitters are remembered in this settings.json
+            FamilyRules.Current = FamilyRules.From(s);   // v17 C: the Family rules lists in use
             P = new Pusher(s);
             Text = AppTitle;
             BackColor = Theme.Bg; ForeColor = Theme.Txt; Font = Theme.Ui;
@@ -279,6 +280,7 @@ namespace SEBlueprintOrganizer
             };
             tools.DropDownItems.Add(showHidden);
             tools.DropDownItems.Add(Item("Suggested families…", () => ShowSuggestedFamilies(false)));   // v17
+            tools.DropDownItems.Add(Item("Family rules…", ShowFamilyRules));   // v17 C
             tools.DropDownItems.Add(Item("Open settings.json", () => { try { Process.Start("notepad.exe", "\"" + Program.SettingsPath + "\""); } catch (Exception ex) { Error(ex); } }));
             tools.DropDownItems.Add(Item("Open log (bpo.log)", () => { try { Process.Start("notepad.exe", "\"" + AppPaths.LogPath + "\""); } catch (Exception ex) { Error(ex); } }));
             var help = new ToolStripMenuItem("Help") { ForeColor = Theme.Txt };

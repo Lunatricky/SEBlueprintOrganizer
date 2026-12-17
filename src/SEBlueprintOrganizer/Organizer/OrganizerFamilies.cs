@@ -210,6 +210,23 @@ namespace SEBlueprintOrganizer
             });
         }
 
+        /// <summary>
+        /// v17 C: Family rules. The three word lists with a live preview; Save stores them in settings.json and makes them the lists in use. Families are never
+        /// changed; only Suggested families and the one-click family follow the new lists.
+        /// </summary>
+        internal void ShowFamilyRules()
+        {
+            var ents = Entries.ToList();
+            var declined = (S.FamilySuggestDeclined ?? new List<string>()).ToList();
+            using (var d = new FamilyRulesDialog(ents, declined, FamilyRules.From(S)))
+            {
+                if (d.ShowDialog(this) != DialogResult.OK || d.Rules == null) return;
+                d.Rules.SaveTo(S); SaveSettingsQuiet();
+                FamilyRules.Current = d.Rules;
+                SetStatus("Family rules saved (" + Plural.N(d.Rules.Ignore.Count, "word") + " ignored, " + Plural.N(d.Rules.Split.Count, "word") + " that split, " + Plural.N(d.Rules.KeepTogether.Count, "pair") + " kept together). Families are not changed; Suggested families uses the new lists.");
+            }
+        }
+
         internal void RemoveFromFamilyUi(List<BpEntry> list)
         {
             list = list.Where(e => e != null && e.UserFamily != null).ToList();

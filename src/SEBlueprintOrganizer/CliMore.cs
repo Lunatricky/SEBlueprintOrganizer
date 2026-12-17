@@ -32,6 +32,7 @@ v13 user-made FAMILIES (related but different builds; members are never offered 
   bpo family remove <blueprint> [<blueprint>...] [--dry-run]                take out of its family
   bpo family candidates <blueprint>     the families it could join, best first (best-matching member; then more builds, then newest), and its one-click family
   bpo family propose [--name TEXT]      Suggested families (read only): blueprints in no family that share a name, as families to create
+  bpo family rules                      the Family rules lists in use (words to ignore, words that split, names kept together)
   bpo family migrate [--as-family B[,B]] [--as-copies B[,B]] [--bin] [--apply]
                                    without --apply: a read-only dry run (copies groups, Select all counts, the manual merges with a
                                    recommendation, Created date changes, the recycle bin). --apply writes only the named choices
@@ -223,6 +224,18 @@ Recipes (recipe.json next to a project's blueprint-organizer.json):
         static int FamilyCmd(Pusher p, Args a)
         {
             var sub = a.Pos.Count > 0 ? a.Pos[0].ToLowerInvariant() : "list";
+            FamilyRules.Current = FamilyRules.From(p.S);   // v17 C: the Family rules lists from settings.json
+            if (sub == "rules")
+            {
+                var fr = FamilyRules.Current;
+                Console.WriteLine("Words to ignore:     " + string.Join(", ", fr.Ignore) + (p.S.FamilyIgnoreWords == null ? "   (defaults)" : ""));
+                Console.WriteLine("Words that split:    " + string.Join(", ", fr.Split) + (p.S.FamilySplitWords == null ? "   (defaults)" : ""));
+                Console.WriteLine("Names kept together: " + (fr.KeepTogether.Count == 0 ? "(none)" : string.Join("; ", fr.KeepTogether)) + (p.S.FamilyKeepTogether == null ? "   (defaults)" : ""));
+                FamilyNames.Stem("x", fr);
+                foreach (var rf in fr.Refused) Console.WriteLine("  refused (the names differ in a word that splits): " + rf);
+                Console.WriteLine("Change them in the window (Duplicates tab > Family rules…) or in settings.json (FamilyIgnoreWords, FamilySplitWords, FamilyKeepTogether). Families are never changed by them.");
+                return 0;
+            }
             var idx = FreshIndex(p, a);
             var fams = Families.Build(idx.Entries);
             KeptContext kept = null; bool keptDone = false;

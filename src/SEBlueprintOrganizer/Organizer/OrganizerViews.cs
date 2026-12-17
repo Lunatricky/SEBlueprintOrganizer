@@ -405,7 +405,10 @@ namespace SEBlueprintOrganizer
             var suggFams = Theme.Button("Suggested families…"); suggFams.AccessibleName = "Suggested families";   // v17
             new ToolTip().SetToolTip(suggFams, "Blueprints that share a name and are in no family yet, as families to create. Nothing is created until you select them and click Create selected.");
             suggFams.Click += (o, e) => ShowSuggestedFamilies(false);
-            bar.Controls.AddRange(new Control[] { _dupSearch, _dupDelete, selAll, _dupFamilyBtn, _dupOlderBtn, tickExact, keepAll, dupCmp, _possAll, _suggMerge, _suggDismiss, suggFams });
+            var famRules = Theme.Button("Family rules…"); famRules.AccessibleName = "Family rules";   // v17 C
+            new ToolTip().SetToolTip(famRules, "Words to ignore, words that split and names kept together when names are compared for Suggested families. Families are never changed.");
+            famRules.Click += (o, e) => ShowFamilyRules();
+            bar.Controls.AddRange(new Control[] { _dupSearch, _dupDelete, selAll, _dupFamilyBtn, _dupOlderBtn, tickExact, keepAll, dupCmp, _possAll, _suggMerge, _suggDismiss, suggFams, famRules });
             bar.WrapContents = true;   // v12b: the filter labels may wrap to a second line; the head grows and the 12 px gap stays
             _dupFilters = new DupFilters();
             _dupFilterBar = new FilterBar(bar, () => RebuildDups(), () => _dupFilters.Clear(), flagLabel: "Selected only", getFlag: () => _dupFilters.SelectedOnly, setFlag: v => _dupFilters.SelectedOnly = v);

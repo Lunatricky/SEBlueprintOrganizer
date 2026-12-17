@@ -35,7 +35,10 @@ namespace SEBlueprintOrganizer.Core
         public static readonly string[] WorkWords = { "old", "new", "fixed", "final", "WIP", "backup" };
 
         /// <summary>The name for display: underscores to spaces, single spaces, the trailing marks above stripped (never down to nothing). Case is kept.</summary>
-        public static string Clean(string name)
+        public static string Clean(string name) { return Clean(name, FamilyRules.Current); }
+
+        /// <summary>The trailing marks only (no word lists).</summary>
+        public static string BaseClean(string name)
         {
             var s = Spaces.Replace((name ?? "").Replace('_', ' '), " ").Trim();
             for (int guard = 0; guard < 40; guard++)
@@ -60,7 +63,26 @@ namespace SEBlueprintOrganizer.Core
         public static bool IsGameDefault(string stem) { return GameDefaults.Contains((stem ?? "").Trim().ToLowerInvariant()); }
 
         /// <summary>The stem two names must share to belong to one family: <see cref="Clean"/> in lower case.</summary>
-        public static string Stem(string name) { return Clean(name).ToLowerInvariant(); }
+        public static string Stem(string name) { return Stem(name, FamilyRules.Current); }
+
+        static readonly Regex Leading = new Regex(@"^[\s\-:|·]+", RegexOptions.Compiled);
+
+        /// <summary>v17 C: <see cref="BaseClean"/>, then the user's words to ignore dropped (never a word that splits; never down to nothing). Case is kept.</summary>
+        public static string Clean(string name, FamilyRules rules)
+        {
+            var s = BaseClean(name);
+            if (rules == null || rules.Ignore.Count == 0) return s;
+            var t = string.Join(" ", s.Split(' ').Where(w => !rules.Ignores(w)));
+            t = Spaces.Replace(Leading.Replace(t, ""), " ").Trim();   // "ANYX - Antaeus" -> "Antaeus"
+            return t.Length == 0 ? s : BaseClean(t);
+        }
+
+        /// <summary>v17 C: the stem with the user's lists: <see cref="Clean(string, FamilyRules)"/> in lower case, then a kept-together name mapped to its partner.</summary>
+        public static string Stem(string name, FamilyRules rules)
+        {
+            var s = Clean(name, rules).ToLowerInvariant();
+            return rules == null ? s : rules.Together(s);
+        }
     }
 
     /// <summary>v17: station or ship, read from bp.sbc (the first grid's IsStatic; the block list is skipped). Cached per folder and bp.sbc time.</summary>

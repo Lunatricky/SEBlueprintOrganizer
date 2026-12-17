@@ -104,6 +104,7 @@ namespace SEBlueprintOrganizer.Core.Tests
                 new KeyValuePair<string, Action>("v17 suggested families + one-click add", FamilyProposalTests),
                 new KeyValuePair<string, Action>("v17 family name rules", FamilyNameRuleTests),
                 new KeyValuePair<string, Action>("v17 family name rules (real-library dry run)", FamilyNameRuleTestsB2),
+                new KeyValuePair<string, Action>("v17 family rules (word lists, preview)", FamilyRulesTests),
                 new KeyValuePair<string, Action>("v13 FamilySnapshots", FamilySnapshotTests),
                 new KeyValuePair<string, Action>("v13 FamilyMigration", FamilyMigrationTests),
             };

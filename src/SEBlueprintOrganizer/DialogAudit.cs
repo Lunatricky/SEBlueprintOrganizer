@@ -222,6 +222,7 @@ namespace SEBlueprintOrganizer
             cases.Add(new DialogCase { Name = "Batch summary (BatchSummaryDialog)", Make = () => new BatchSummaryDialog("Kill", "Kill: 3 deleted", new List<string> { "a", "b" }) });
             cases.Add(new DialogCase { Name = "Add to family (MergeDialog)", Make = () => OrganizerForm.MergeDialog("Add to family", "x", new List<string> { "Warthog" }, "Warthog", "Add to family") });
             cases.Add(new DialogCase { Name = "Suggested families (SuggestedFamiliesDialog)", Make = () => new SuggestedFamiliesDialog(SampleProposals()) });   // v17
+            cases.Add(new DialogCase { Name = "Family rules (FamilyRulesDialog)", Make = () => new FamilyRulesDialog(new List<BpEntry>(), new List<string>(), FamilyRules.Defaults()) });   // v17 C
             var bad = 0; var grids = 0; var fixedN = 0;
             Action<string> fail = m => { bad++; Console.WriteLine("FAIL  " + m); };
             Func<Control, List<Control>> tables = root => Descendants(root).Where(DialogLayout.IsWheelTarget).ToList();
@@ -400,6 +401,7 @@ namespace SEBlueprintOrganizer
                     new KeyValuePair<string, Func<Form>>("batch summary (Clear nested projections)", () => new BatchSummaryDialog("Clear nested projections", "Clear nested projections: 92 cleared", new List<string>())),
                     new KeyValuePair<string, Func<Form>>("Add to family dialog", () => OrganizerForm.MergeDialog("Add to family", "x", new List<string> { "Warthog" }, "Warthog", "Add to family")),
                     new KeyValuePair<string, Func<Form>>("Suggested families dialog", () => new SuggestedFamiliesDialog(SampleProposals())),
+                    new KeyValuePair<string, Func<Form>>("Family rules dialog", () => new FamilyRulesDialog(new List<BpEntry>(), new List<string>(), FamilyRules.Defaults())),
                 };
                 foreach (var kv in dialogs)
                 {

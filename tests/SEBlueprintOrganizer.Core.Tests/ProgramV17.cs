@@ -145,5 +145,51 @@ namespace SEBlueprintOrganizer.Core.Tests
             Eq("v17 B2: Static Grid is a default name", true, FamilyNames.IsGameDefault(FamilyNames.Stem("Static Grid 12")));
         }
 
+        /// <summary>v17 commit C: the Family rules lists (ignore, split, kept together), parsing, defaults and the preview.</summary>
+        static void FamilyRulesTests()
+        {
+            var keep = FamilyRules.Current;
+            try
+            {
+                var d = FamilyRules.Defaults();
+                Eq("v17 C: a creator tag is ignored (SHS Warthog H2 = Warthog H2)", FamilyNames.Stem("Warthog H2", d), FamilyNames.Stem("SHS Warthog H2", d));
+                Eq("v17 C: a tag in brackets too", "warthog", FamilyNames.Stem("[SHS] Warthog v2", d));
+                Eq("v17 C: a dash left by a dropped tag goes too (ANYX - Antaeus)", "Antaeus", FamilyNames.Clean("ANYX - Antaeus", d));
+                Eq("v17 C: an ignored word alone is kept (never down to nothing)", "shs", FamilyNames.Stem("SHS", d));
+                var r = new FamilyRules(new[] { "Mini", "Zork" }, new[] { "Mini" }, new string[0]);
+                Eq("v17 C: a word that splits is never ignored", "carrier mini", FamilyNames.Stem("Carrier Mini", r));
+                Eq("v17 C: an ignored word in the middle", "carrier escort", FamilyNames.Stem("Carrier Zork Escort", r));
+                var t = new FamilyRules(new string[0], new[] { "Escort" }, new[] { "Torre São Vicente = Torre São Vincente", "Carrier = Carrier Escort", "nonsense line" });
+                Eq("v17 C: kept together: the second name maps to the first", "torre são vicente", FamilyNames.Stem("Torre São Vincente 2", t));
+                Eq("v17 C: kept together refused when the names differ in a word that splits", "carrier escort", FamilyNames.Stem("Carrier Escort", t));
+                Eq("v17 C: the refused pair is reported", "Carrier = Carrier Escort", string.Join("|", t.Refused));
+                Eq("v17 C: a line that is not a pair is dropped", 2, t.KeepTogether.Count);
+                List<string> bad;
+                Eq("v17 C: parse pairs (spaces tidied)", "A = B|C D = E", string.Join("|", FamilyRules.ParsePairs("A=B\r\n  C D =  E \r\nno pair\r\n", out bad)));
+                Eq("v17 C: parse pairs: the bad line", "no pair", string.Join("|", bad));
+                Eq("v17 C: parse words: lines, commas, duplicates", "SHS|tog|Mini", string.Join("|", FamilyRules.ParseWords("SHS\r\ntog, TOG ;Mini\r\n\r\nshs")));
+
+                // settings: null = defaults, empty stays empty; saving round-trips; Build uses the rules passed (the preview) without touching Current
+                var s = new AppSettings();
+                Eq("v17 C: settings without lists -> the defaults", true, FamilyRules.From(s).SameAs(FamilyRules.Defaults()));
+                s.FamilySplitWords = new List<string>();
+                Eq("v17 C: an emptied list stays empty", 0, FamilyRules.From(s).Split.Count);
+                t.SaveTo(s);
+                Eq("v17 C: saved and read back", true, FamilyRules.From(s).SameAs(t));
+                Func<BpEntry, bool?> ship = e => false;
+                var l = new List<BpEntry> { Bp17("Ships/Torre São Vicente", 30), Bp17("Ships/Torre São Vincente", 20), Bp17("Ships/SHS Pike", 10), Bp17("Ships/Pike 2", 5), Bp17("Ships/Pike_x", 4, "Pikes") };
+                FamilyRules.Current = new FamilyRules(new string[0], new string[0], new string[0]);
+                var before = FamilyProposals.Build(l, null, ship);
+                var after = FamilyProposals.Build(l, null, ship, new FamilyRules(new[] { "SHS" }, new string[0], new[] { "Torre São Vicente = Torre São Vincente" }));
+                Eq("v17 C preview: without the lists nothing pairs up", 0, before.Count);
+                Eq("v17 C preview: with them, two suggestions (Torre São Vicente new; SHS Pike + Pike 2 new)", "Pike:2|Torre São Vicente:2", string.Join("|", after.Select(p => p.Name + ":" + p.Members.Count)));
+                Eq("v17 C preview: the lists passed do not change the ones in use", 0, FamilyRules.Current.Ignore.Count);
+                Eq("v17 C preview: never a family member", false, after.Any(p => p.Members.Any(m => m.E.Name == "Pike_x")));
+                var lines = FamilyRulesPreview.Lines(new Dictionary<string, int> { { "A", 2 }, { "B", 3 } }, new Dictionary<string, int> { { "B", 4 }, { "C", 2 } });
+                Eq("v17 C preview lines", "+ new: C (2 blueprints)|- gone: A (2 blueprints)|~ B: 3 -> 4 blueprints", string.Join("|", lines));
+            }
+            finally { FamilyRules.Current = keep; }
+        }
+
     }
 }

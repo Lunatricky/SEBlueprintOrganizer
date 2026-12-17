@@ -150,9 +150,11 @@ namespace SEBlueprintOrganizer.Core
         /// separate suggestions (the name says which: "Carrier (small grid)", "Carrier (station)"). A suggestion whose block counts differ
         /// <see cref="BlockFactor"/> times or more is listed with a warning and starts unselected. Sorted by name.
         /// </summary>
-        public static List<ProposedFamily> Build(IEnumerable<BpEntry> entries, IEnumerable<string> declined, Func<BpEntry, bool?> isStation = null)
+        public static List<ProposedFamily> Build(IEnumerable<BpEntry> entries, IEnumerable<string> declined, Func<BpEntry, bool?> isStation = null, FamilyRules rules = null)
         {
             var st = isStation ?? GridKind.IsStation;
+            var R = rules ?? FamilyRules.Current;   // v17 C: the Family rules dialog's preview passes the lists being edited
+            Func<string, string> Stem = n => FamilyNames.Stem(n, R);
             var all = (entries ?? new BpEntry[0]).Where(e => e != null).ToList();
             var fams = UserFamilies.Build(all);
             var no = Set(declined);
@@ -184,7 +186,7 @@ namespace SEBlueprintOrganizer.Core
                         var grid = k.Key.Split('|')[0];
                         if (gridsDiffer) q.Add(grid.Length == 0 ? "grid size unknown" : grid + " grid");
                         if (kindDiffer) { var s = st(members[0]); q.Add(s == true ? "station" : s == false ? "ship" : "station or ship unknown"); }
-                        p.Name = NameFor(members) + (q.Count > 0 ? " (" + string.Join(", ", q) + ")" : "");
+                        p.Name = NameFor(members, R) + (q.Count > 0 ? " (" + string.Join(", ", q) + ")" : "");
                     }
                     var counts = p.Members.Select(m => m.E.Blocks).Where(b => b > 0).ToList();
                     if (counts.Count >= 2 && counts.Max() >= (long)BlockFactor * counts.Min())
@@ -201,9 +203,9 @@ namespace SEBlueprintOrganizer.Core
         static string KindText(bool? station) { return station == true ? "station" : station == false ? "ship" : "?"; }
 
         /// <summary>The name offered for a new family: the cleaned name most members share (then the newest member's).</summary>
-        public static string NameFor(IList<BpEntry> newestFirst)
+        public static string NameFor(IList<BpEntry> newestFirst, FamilyRules rules = null)
         {
-            var names = newestFirst.Select(e => Clean(e.Name)).ToList();
+            var names = newestFirst.Select(e => FamilyNames.Clean(e.Name, rules ?? FamilyRules.Current)).ToList();
             return names.Select((n, i) => new { n, i }).GroupBy(x => x.n, StringComparer.Ordinal)
                 .OrderByDescending(g => g.Count()).ThenByDescending(g => g.Key.Any(char.IsUpper)).ThenBy(g => g.Min(x => x.i)).First().Key;   // most shared, then written with capitals, then newest
         }

@@ -53,6 +53,12 @@ namespace SEBlueprintOrganizer.Core
         [DataMember(Order = 24, EmitDefaultValue = false)] public bool FamilySuggestShown;
         /// <summary>v17: blueprints (folder below Blueprints\local, lower case) that are never suggested for a family again: left unselected in Suggested families, or taken out of a family.</summary>
         [DataMember(Order = 25, EmitDefaultValue = false)] public List<string> FamilySuggestDeclined;
+        /// <summary>v17 C: Family rules, words dropped from names when names are compared (null = the defaults, FamilyRules.DefaultIgnore).</summary>
+        [DataMember(Order = 26, EmitDefaultValue = false)] public List<string> FamilyIgnoreWords;
+        /// <summary>v17 C: Family rules, words that always make a separate family (null = the defaults).</summary>
+        [DataMember(Order = 27, EmitDefaultValue = false)] public List<string> FamilySplitWords;
+        /// <summary>v17 C: Family rules, "Name A = Name B" pairs that are one family anyway (null = none).</summary>
+        [DataMember(Order = 28, EmitDefaultValue = false)] public List<string> FamilyKeepTogether;
 
         public string HistoryRoot
         {
