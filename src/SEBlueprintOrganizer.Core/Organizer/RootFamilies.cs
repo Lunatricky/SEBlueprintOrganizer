@@ -24,7 +24,7 @@ namespace SEBlueprintOrganizer.Core
         public string IdNote;
     }
 
-    /// <summary>v18: one root, named after its shortest member. A single blueprint is not a new family; it is only offered to an existing one.</summary>
+    /// <summary>v18: one root. Named from shared leading words when those run past the root, otherwise from the shortest member. A single blueprint is not a new family; it is only offered to an existing one.</summary>
     public class RootFamily
     {
         public string Name;
@@ -80,7 +80,8 @@ namespace SEBlueprintOrganizer.Core
     }
 
     /// <summary>
-    /// v18 A/B: the guided-cleanup rules. One family per root, named after the shortest member name. No station/ship split.
+    /// v18 A/B/J: the guided-cleanup rules. One family per root. When every member shares leading words longer than the root
+    /// (at least two words), the family takes those words, in the shortest member's casing. Otherwise it takes the shortest member name. No station/ship split.
     /// In each variant the newest copy and the most complete one (more core grids, blocks only as the tie-break) are both
     /// selected, with no 80% guard; a date tie falls back to completeness. Core grids are the build itself. A ship held
     /// by a connector, landing gear or merge block does not count. The text says subgrids, so it shows that count minus 1.
@@ -330,16 +331,48 @@ namespace SEBlueprintOrganizer.Core
             }
         }
 
+        /// <summary>
+        /// Shared leading words (ignore words already gone, case-insensitive) when they are at least two words and longer than the root.
+        /// The casing is the shortest member's. Otherwise the shortest member name.
+        /// </summary>
         static string ShortestName(List<Item> items, RootRules rules)
         {
-            string best = null;
+            var names = new List<string>();
             foreach (var i in items)
             {
                 var n = RootRules.Clean(i.E.Name, rules);
-                if (n.Length == 0) continue;
-                if (best == null || Shorter(n, best)) best = n;
+                if (n.Length > 0) names.Add(n);
             }
-            return best ?? items[0].Name.Root;
+            if (names.Count == 0) return items[0].Name.Root;
+            string shortest = names[0];
+            foreach (var n in names)
+                if (Shorter(n, shortest)) shortest = n;
+
+            var lead = names[0].Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            int common = lead.Length;
+            for (int i = 1; i < names.Count && common > 0; i++)
+            {
+                var w = names[i].Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                int k = 0;
+                int limit = common < w.Length ? common : w.Length;
+                while (k < limit && string.Equals(lead[k], w[k], StringComparison.OrdinalIgnoreCase)) k++;
+                common = k;
+            }
+            int rootWords = 0;
+            var root = items[0].Name.Root ?? "";
+            if (root.Length > 0)
+                foreach (var p in root.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries)) rootWords++;
+            if (common >= 2 && common > rootWords)
+            {
+                var sw = shortest.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                if (sw.Length >= common)
+                {
+                    var take = new string[common];
+                    for (int i = 0; i < common; i++) take[i] = sw[i];
+                    return string.Join(" ", take);
+                }
+            }
+            return shortest;
         }
 
         static bool Shorter(string a, string b)

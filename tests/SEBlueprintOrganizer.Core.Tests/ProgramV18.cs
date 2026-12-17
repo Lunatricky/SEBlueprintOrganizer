@@ -532,5 +532,22 @@ namespace SEBlueprintOrganizer.Core.Tests
             var third = BlueprintIndex.LoadCache(cache, local).Refresh();
             Eq("v18 a current cache is reused", true, third.Reused == 1 && third.Reparsed == 0);
         }
+
+        /// <summary>v18 J: a family whose members share leading words longer than the root is named from those words. Otherwise the shortest member name.</summary>
+        static void RootSharedNameTests()
+        {
+            var pad = Plan18(Bp18("Landing pad bed Beluga", 1), Bp18("Landing pad bed Beluga 2", 2), Bp18("Landing pad bed Exploration Skiff", 3));
+            var fam = pad.ByRoot("landing");
+            Eq("v18 Landing pad bed is named from the shared leading words", true, fam != null && fam.Count == 3 && fam.Name == "Landing pad bed");
+
+            var cased = Plan18(Bp18("Landing pad bed X", 1), Bp18("LANDING PAD BED Beluga", 2), Bp18("LANDING PAD BED Exploration Skiff", 3));
+            Eq("v18 the shared name uses the shortest member's casing", "Landing pad bed", cased.ByRoot("landing").Name);
+
+            var beluga = Plan18(Bp18("SHS Beluga", 1), Bp18("TORCH Beluga", 2), Bp18("MOC - Beluga_1", 3));
+            Eq("v18 Beluga still uses the shortest member name", "Beluga", beluga.ByRoot("beluga").Name);
+
+            var bentus = Plan18(Bp18("Bentus", 1), Bp18("SHS Bentus", 2), Bp18("Bentus even", 3));
+            Eq("v18 Bentus still uses the shortest member name", "Bentus", bentus.ByRoot("bentus").Name);
+        }
     }
 }
