@@ -52,12 +52,14 @@ namespace SEBlueprintOrganizer
             _g.MultiSelect = true;
             _g.ReadOnly = false;
             _g.Columns.Add(new DataGridViewCheckBoxColumn { Name = "tick", HeaderText = "Select", Width = 56, ReadOnly = true });
-            OrganizerForm.AddCol(_g, "name", "Family / blueprint", 260, fill: true);
-            OrganizerForm.AddCol(_g, "folder", "Folder", 170);
-            OrganizerForm.AddCol(_g, "grid", "Grid", 110);
-            OrganizerForm.AddCol(_g, "blocks", "Blocks", 70, DataGridViewContentAlignment.MiddleRight);
-            OrganizerForm.AddCol(_g, "changed", "Changed", 120);
-            OrganizerForm.AddCol(_g, "note", "Note", 220);
+            OrganizerForm.AddCol(_g, "name", "Name", 190);
+            OrganizerForm.AddCol(_g, "folder", "Folder", 110);
+            OrganizerForm.AddCol(_g, "grid", "Grid", 90);
+            OrganizerForm.AddCol(_g, "blocks", "Blocks", 60, DataGridViewContentAlignment.MiddleRight);
+            OrganizerForm.AddCol(_g, "changed", "Changed", 105);
+            OrganizerForm.AddCol(_g, "note", "Note", 220, fill: true);   // the notes ("numbered series (1 to 3): may be copies; check before you select it") wrap and follow the window; the other columns stay narrow so the note column is wide at the default 900 px
+            _g.Columns["note"].DefaultCellStyle.WrapMode = DataGridViewTriState.True;
+            _g.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.DisplayedCellsExceptHeaders;   // a wrapped note gets the lines it needs; only the shown rows are measured
             foreach (DataGridViewColumn c in _g.Columns) { c.SortMode = DataGridViewColumnSortMode.NotSortable; if (c.Name != "name") c.ReadOnly = true; }
             _g.CellMouseClick += (o, e) =>
             {
@@ -148,6 +150,7 @@ namespace SEBlueprintOrganizer
                     if (p.Selected && !p.WillCreate) note = (p.Existing == null ? "select at least 2 blueprints to make a family" : "select at least 1 blueprint") + (p.Warning != null ? "; " + p.Warning : "");
                     var i = _g.Rows.Add(st == 1, p.Name, "", "", "", "", note);
                     var row = _g.Rows[i]; row.Tag = p;
+                    row.Cells["note"].ToolTipText = note;
                     if (st == 2) row.Cells["tick"].ToolTipText = "Some of its blueprints are selected";
                     row.Cells["name"].ReadOnly = p.Existing != null;
                     row.Cells["name"].ToolTipText = p.Existing != null ? "An existing family: the selected blueprints are added to it." : "Click to change the name of the new family.";
