@@ -178,7 +178,7 @@ namespace SEBlueprintOrganizer.Core.Tests
             Eq("v18 a blueprint already in that family is not offered again", true, !notOffered.ByRoot("oddball").Suggested && notOffered.ByRoot("oddball").Existing == null);
         }
 
-        /// <summary>v18 A: wide roots and prefix tags become two-word families. A second root is flagged only for the blueprint's own first word, or a family of 3 or more.</summary>
+        /// <summary>v18 A/D: wide roots and prefix tags become two-word families. A second root is flagged for the blueprint's own first word, or for a family of 3 or more that is a root at least twice as often as a modifier. A prefix tag is never that second root.</summary>
         static void RootWideTests()
         {
             var wide = Plan18(
@@ -209,15 +209,63 @@ namespace SEBlueprintOrganizer.Core.Tests
             };
             var plan = RootFamilies.Build(rows, rules);
             var both = Row18(plan.ByRoot("acme beluga"), "Acme Beluga");
-            Eq("v18 Acme Beluga flags acme (its first word) and beluga (3 or more)", "also contains root: acme, beluga", both == null ? null : both.Also);
+            Eq("v18 Acme Beluga flags beluga, and not the prefix acme", "also contains root: beluga", both == null ? null : both.Also);
             Eq("v18 the main family still wins", "acme beluga", plan.ByRoot("acme beluga").Root);
             Eq("v18 Beluga Acme wing does not flag a two-member root that is not its first word", null, Row18(plan.ByRoot("beluga"), "Beluga Acme wing").Also);
-            Eq("v18 Beluga cargo bay flags cargo, which has 3 members", "also contains root: cargo", Row18(plan.ByRoot("beluga"), "Beluga cargo bay").Also);
-            var alsoAcme = plan.ByRoot("acme").AlsoRows.FirstOrDefault(r => r.E.Name == "Acme Beluga");
-            Eq("v18 the other family gets an unselected multi-family row", true, alsoAcme != null && !alsoAcme.Selected && alsoAcme.Secondary && alsoAcme.Status == RootFamilies.AlsoIn && alsoAcme.Flag == "multi-family");
-            Eq("v18 the multi-family reason names the main family", "multi-family: it also contains the root \"acme\"; its main family is \"Acme Beluga\"", alsoAcme == null ? null : alsoAcme.Reason);
+            Eq("v18 Beluga cargo bay flags cargo, which is a root twice as often as a modifier", "also contains root: cargo", Row18(plan.ByRoot("beluga"), "Beluga cargo bay").Also);
+            Eq("v18 a prefix tag is not listed under its one-word family", null, plan.ByRoot("acme").AlsoRows.FirstOrDefault(r => r.E.Name == "Acme Beluga"));
+            var alsoBeluga = plan.ByRoot("beluga").AlsoRows.FirstOrDefault(r => r.E.Name == "Acme Beluga");
+            Eq("v18 the other family gets an unselected multi-family row", true, alsoBeluga != null && !alsoBeluga.Selected && alsoBeluga.Secondary && alsoBeluga.Status == RootFamilies.AlsoIn && alsoBeluga.Flag == "multi-family");
+            Eq("v18 the multi-family reason names the main family", "multi-family: it also contains the root \"beluga\"; its main family is \"Acme Beluga\"", alsoBeluga == null ? null : alsoBeluga.Reason);
             Eq("v18 a multi-family row does not change the other family's members", 2, plan.ByRoot("acme").Count);
             Eq("v18 beluga also lists the shared blueprint", true, plan.ByRoot("beluga").AlsoRows.Any(r => r.E.Name == "Acme Beluga" && r.Reason.Contains("\"beluga\"") && r.Reason.Contains("\"Acme Beluga\"")));
+        }
+
+        /// <summary>v18 D: names are flagged, modifier words are not. The Also note and the AlsoRows use the same test.</summary>
+        static void RootFlagTests()
+        {
+            var rows = new List<BpEntry>();
+            foreach (var n in new[] { "Beluga", "Beluga_2", "Beluga_3", "Beluga_4", "Beluga_5", "SHS Beluga" }) rows.Add(Bp18(n, rows.Count + 1));
+            foreach (var n in new[] { "Warthog", "Warthog_2", "Warthog_3" }) rows.Add(Bp18(n, rows.Count + 1));
+            foreach (var n in new[] { "Missile", "Missile_2", "Missile_3" }) rows.Add(Bp18(n, rows.Count + 1));
+            foreach (var n in new[] { "Grav", "Grav_2", "Grav_3", "Ion", "Ion_2", "Ion_3", "Rail", "Rail_2", "Rail_3" }) rows.Add(Bp18(n, rows.Count + 1));
+            foreach (var n in new[] { "GAU", "GAU_2", "GAU_3", "GAU_4" }) rows.Add(Bp18(n, rows.Count + 1));
+            rows.Add(Bp18("Carminho Beluga", 100));
+            rows.Add(Bp18("Beluga missile 2", 101));
+            rows.Add(Bp18("Pike missile", 102));
+            rows.Add(Bp18("Calypso, Warthog, Builder and Pathfinder", 103));
+            rows.Add(Bp18("Warthog grav ion 5x5 rail GAU", 104));
+            rows.Add(Bp18("Warthog grav ion 5x5 rail GAU_2", 105));
+            rows.Add(Bp18("Sim", 106));
+            rows.Add(Bp18("Sim_2", 107));
+            rows.Add(Bp18("[SIM] Beluga", 108));
+            rows.Add(Bp18("Heavy", 109));
+            rows.Add(Bp18("Heavy_2", 110));
+            rows.Add(Bp18("Heavy Carrier", 111));
+            rows.Add(Bp18("Carrier", 112));
+            var plan = RootFamilies.Build(rows);
+
+            var carminho = Row18(plan.ByRoot("carminho"), "Carminho Beluga");
+            Eq("v18 Carminho Beluga is flagged under Beluga", "also contains root: beluga", carminho == null ? null : carminho.Also);
+            var alsoCarminho = plan.ByRoot("beluga").AlsoRows.FirstOrDefault(r => r.E.Name == "Carminho Beluga");
+            Eq("v18 Beluga lists Carminho Beluga as also in this family", true, alsoCarminho != null && alsoCarminho.Status == RootFamilies.AlsoIn && alsoCarminho.Reason.Contains("\"beluga\"") && alsoCarminho.Reason.Contains("\"Carminho Beluga\""));
+
+            var calypso = Row18(plan.ByRoot("calypso"), "Calypso, Warthog, Builder and Pathfinder");
+            Eq("v18 Calypso, Warthog, Builder and Pathfinder is flagged under Warthog", "also contains root: warthog", calypso == null ? null : calypso.Also);
+            Eq("v18 Warthog lists that blueprint", true, plan.ByRoot("warthog").AlsoRows.Any(r => r.E.Name == "Calypso, Warthog, Builder and Pathfinder" && r.Status == RootFamilies.AlsoIn));
+
+            var mods = Row18(plan.ByRoot("warthog"), "Warthog grav ion 5x5 rail GAU");
+            Eq("v18 Warthog grav ion 5x5 rail GAU is not flagged for grav, ion, rail or gau", true, mods != null && mods.Also == null);
+            Eq("v18 those modifier words do not list it", true, !plan.Families.SelectMany(f => f.AlsoRows).Any(r => r.E.Name == "Warthog grav ion 5x5 rail GAU"));
+
+            var missile = Row18(plan.ByRoot("beluga"), "Beluga missile 2");
+            Eq("v18 Beluga missile 2 is not flagged for missile", true, missile != null && missile.Also == null);
+            var missileFam = plan.ByRoot("missile");
+            Eq("v18 the missile family does not list Beluga missile 2", true, missileFam != null && !missileFam.AlsoRows.Any(r => r.E.Name == "Beluga missile 2"));
+
+            var sim = Row18(plan.ByRoot("beluga"), "[SIM] Beluga");
+            Eq("v18 the blueprint's own first word is still flagged when that family has only two members", "also contains root: sim", sim == null ? null : sim.Also);
+            Eq("v18 a never-root word is not a second root", null, Row18(plan.ByRoot("carrier"), "Heavy Carrier").Also);
         }
 
         /// <summary>v18 A: id notes from ids already on the entry. A shared core id is the same build. A loose id only notes a docked grid.</summary>

@@ -117,7 +117,7 @@ namespace SEBlueprintOrganizer.Core
             }
             var user = families ?? UserFamilies.Build(entries);
             foreach (var fam in fams) Decide(fam, user, rules);
-            FlagOthers(fams, items);
+            FlagOthers(fams, items, rules);
             plan.Families = fams.OrderByDescending(f => f.Suggested).ThenByDescending(f => f.Count).ThenBy(f => f.Name, StringComparer.OrdinalIgnoreCase).ToList();
             AttachIds(plan);
             return plan;
@@ -386,10 +386,12 @@ namespace SEBlueprintOrganizer.Core
         }
 
         /// <summary>
-        /// A second root on the same name is flagged only when it is the blueprint's own first word, or that other family
-        /// has 3 or more members. The row stays in its main family either way.
+        /// A second root T on the same name is flagged only when it is worth a look. The row stays in its main family.
+        /// T counts when it is the blueprint's own first word (after ignore words), or when T's family has 3 or more
+        /// members and T is a root at least twice as often as it appears as a non-root word anywhere in the library.
+        /// A prefix tag (GAU, UEA) and a never-root word never count. The same test fills the Also note and AlsoRows.
         /// </summary>
-        static void FlagOthers(List<RootFamily> fams, List<Item> items)
+        static void FlagOthers(List<RootFamily> fams, List<Item> items, RootRules rules)
         {
             var byEntry = new Dictionary<BpEntry, Item>();
             foreach (var i in items) byEntry[i.E] = i;
@@ -400,6 +402,28 @@ namespace SEBlueprintOrganizer.Core
                 if (f.Root.IndexOf(' ') >= 0 || f.Root.Length < 3 || AllDigits(f.Root)) continue;
                 byRoot[f.Root] = f;
                 size[f.Root] = f.Count;
+            }
+            // "Is a root" is the first word of the root (a two-word root still counts its first word). Every other word
+            // of the name counts once as a non-root word. Modifier words (missile, grav, rail) fail the twice test.
+            var rootCount = new Dictionary<string, int>(StringComparer.Ordinal);
+            var wordCount = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var item in items)
+            {
+                var rootWord = FirstWord(item.Name.Root);
+                if (rootWord.Length > 0)
+                {
+                    int n;
+                    rootCount.TryGetValue(rootWord, out n);
+                    rootCount[rootWord] = n + 1;
+                }
+                var once = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var token in item.Name.Tokens)
+                {
+                    if (!once.Add(token) || token == rootWord) continue;
+                    int n;
+                    wordCount.TryGetValue(token, out n);
+                    wordCount[token] = n + 1;
+                }
             }
             foreach (var fam in fams)
             {
@@ -414,7 +438,15 @@ namespace SEBlueprintOrganizer.Core
                         if (!seen.Add(token) || token == fam.Root) continue;
                         int n;
                         if (!size.TryGetValue(token, out n) || n < 2) continue;
-                        if (token != item.Name.First && n < 3) continue;
+                        if (rules != null && (rules.IsPrefix(token) || rules.IsNever(token))) continue;
+                        if (token != item.Name.First)
+                        {
+                            if (n < 3) continue;
+                            int roots, words;
+                            rootCount.TryGetValue(token, out roots);
+                            wordCount.TryGetValue(token, out words);
+                            if ((long)roots < 2L * words) continue;
+                        }
                         hits.Add(token);
                         RootFamily other;
                         if (!byRoot.TryGetValue(token, out other)) continue;
@@ -439,6 +471,13 @@ namespace SEBlueprintOrganizer.Core
                     if (hits.Count > 0) row.Also = "also contains root: " + string.Join(", ", hits.ToArray());
                 }
             }
+        }
+
+        static string FirstWord(string root)
+        {
+            if (string.IsNullOrEmpty(root)) return "";
+            int sp = root.IndexOf(' ');
+            return sp < 0 ? root : root.Substring(0, sp);
         }
 
         static bool AllDigits(string s)
