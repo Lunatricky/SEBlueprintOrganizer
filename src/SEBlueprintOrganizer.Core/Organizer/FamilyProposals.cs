@@ -88,12 +88,13 @@ namespace SEBlueprintOrganizer.Core
         }
 
         static string Grid(BpEntry e) { return string.IsNullOrEmpty(e.GridSize) ? "" : e.GridSize; }
+        static bool IsMixed(string g) { return string.Equals(g, "Mixed", StringComparison.OrdinalIgnoreCase); }
 
         /// <summary>The same grid size (unknown matches anything) and both stations or both ships (unknown matches anything).</summary>
         public static bool SameKind(BpEntry a, BpEntry b, Func<BpEntry, bool?> isStation = null)
         {
             var ga = Grid(a); var gb = Grid(b);
-            if (ga.Length > 0 && gb.Length > 0 && !string.Equals(ga, gb, StringComparison.OrdinalIgnoreCase)) return false;
+            if (ga.Length > 0 && gb.Length > 0 && !string.Equals(ga, gb, StringComparison.OrdinalIgnoreCase) && !IsMixed(ga) && !IsMixed(gb)) return false;   // Mixed (subgrids of the other size) matches both
             var st = isStation ?? GridKind.IsStation;
             var sa = st(a); if (sa == null) return true;
             var sb = st(b); return sb == null || sa == sb;
@@ -108,7 +109,7 @@ namespace SEBlueprintOrganizer.Core
         /// </summary>
         public static UserFamily OneClick(BpEntry e, IList<UserFamily> fams, ICollection<string> declined = null, Func<BpEntry, bool?> isStation = null)
         {
-            if (e == null || e.Error != null || !string.IsNullOrWhiteSpace(e.UserFamily) || IsDeclined(e, declined)) return null;
+            if (e == null || e.Error != null || !string.IsNullOrWhiteSpace(e.UserFamily) || IsDeclined(e, declined) || FamilyNames.IsGameDefault(Stem(e.Name))) return null;
             var m = Matching(e, fams, isStation);
             return m.Count == 1 ? m[0] : null;
         }
@@ -155,14 +156,18 @@ namespace SEBlueprintOrganizer.Core
             var all = (entries ?? new BpEntry[0]).Where(e => e != null).ToList();
             var fams = UserFamilies.Build(all);
             var no = Set(declined);
-            var free = all.Where(e => e.Error == null && string.IsNullOrWhiteSpace(e.UserFamily) && !no.Contains(DeclineKey(e)) && Stem(e.Name).Length > 0).ToList();
+            var free = all.Where(e => e.Error == null && string.IsNullOrWhiteSpace(e.UserFamily) && !no.Contains(DeclineKey(e)) && Stem(e.Name).Length > 0 && !FamilyNames.IsGameDefault(Stem(e.Name))).ToList();
             var res = new List<ProposedFamily>();
             foreach (var g in free.GroupBy(e => Stem(e.Name)))
             {
                 var stemFams = fams.Where(f => Stem(f.Name) == g.Key || f.Members.Any(m => Stem(m.Name) == g.Key)).ToList();
                 if (g.Count() < 2 && stemFams.Count == 0) continue;   // a lone blueprint only joins an existing family
                 // the kinds: grid size and station / ship (read only for names that could make a suggestion)
-                var kinds = g.GroupBy(e => Grid(e).ToLowerInvariant() + "|" + KindText(st(e))).ToList();
+                // v17 (real-library dry run): "Mixed" (a grid with subgrids of the other size) joins the one other size when there is only one
+                var sizes = g.Select(e => Grid(e).ToLowerInvariant()).Where(s => s.Length > 0).Distinct().ToList();
+                var mixedTo = sizes.Count == 2 && sizes.Contains("mixed") ? sizes.First(s => s != "mixed") : null;
+                Func<BpEntry, string> gridKey = e => { var s = Grid(e).ToLowerInvariant(); return s == "mixed" && mixedTo != null ? mixedTo : s; };
+                var kinds = g.GroupBy(e => gridKey(e) + "|" + KindText(st(e))).ToList();
                 var gridsDiffer = kinds.Select(k => k.Key.Split('|')[0]).Distinct().Count() > 1;
                 var kindDiffer = kinds.Select(k => k.Key.Split('|')[1]).Distinct().Count() > 1;
                 foreach (var k in kinds)
@@ -176,8 +181,8 @@ namespace SEBlueprintOrganizer.Core
                     {
                         if (members.Count < 2) continue;
                         var q = new List<string>();
-                        var grid = Grid(members[0]);
-                        if (gridsDiffer) q.Add(grid.Length == 0 ? "grid size unknown" : grid.ToLowerInvariant() + " grid");
+                        var grid = k.Key.Split('|')[0];
+                        if (gridsDiffer) q.Add(grid.Length == 0 ? "grid size unknown" : grid + " grid");
                         if (kindDiffer) { var s = st(members[0]); q.Add(s == true ? "station" : s == false ? "ship" : "station or ship unknown"); }
                         p.Name = NameFor(members) + (q.Count > 0 ? " (" + string.Join(", ", q) + ")" : "");
                     }

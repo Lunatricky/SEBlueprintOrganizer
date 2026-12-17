@@ -128,5 +128,22 @@ namespace SEBlueprintOrganizer.Core.Tests
             Eq("v17 a copy matching two families: both listed first in the picker", "Lancer line|Lancer prototypes", string.Join("|", FamilyProposals.PickerOrder(new[] { cand }, fams2).Take(2)));
         }
 
+        /// <summary>v17 B2: rules from the real-library dry run: "#1", Mixed grids, the game's default grid names.</summary>
+        static void FamilyNameRuleTestsB2()
+        {
+            Eq("v17 B2: a trailing #1 is a version mark", "clang missile test", FamilyNames.Stem("Clang missile test #1"));
+            Func<BpEntry, bool?> ship = e => false;
+            var a = Bp17("Ships/Deus Misit", 300, null, "Large"); var b = Bp17("Ships/Deus Misit 2", 200, null, "Mixed"); var c = Bp17("Ships/Deus Misit 3", 100, null, "Large");
+            var p = FamilyProposals.Build(new List<BpEntry> { a, b, c }, null, ship);
+            Eq("v17 B2: Mixed joins the one other size (one suggestion, no grid in the name)", "Deus Misit:3", string.Join("|", p.Select(x => x.Name + ":" + x.Members.Count)));
+            var d = Bp17("Ships/Deus Misit 4", 50, null, "Small"); var e2 = Bp17("Ships/Deus Misit 5", 40, null, "Small");
+            p = FamilyProposals.Build(new List<BpEntry> { a, b, c, d, e2 }, null, ship);
+            Eq("v17 B2: with large and small both there, Mixed stays apart", "Deus Misit (large grid):2|Deus Misit (small grid):2", string.Join("|", p.Select(x => x.Name + ":" + x.Members.Count)));
+            Eq("v17 B2: a Mixed blueprint can join a large-grid family (one-click)", true, FamilyProposals.SameKind(b, a, ship));
+            var g1 = Bp17("Ships/Small Grid 4415", 10, null, "Small"); var g2 = Bp17("Ships/Small Grid 6749", 20, null, "Small"); var g3 = Bp17("Ships/小型网格 2214", 30, null, "Small"); var g4 = Bp17("Ships/小型网格 6830", 40, null, "Small");
+            Eq("v17 B2: the game's default grid names (Small Grid 4415, 小型网格 2214) are never suggested together", 0, FamilyProposals.Build(new List<BpEntry> { g1, g2, g3, g4 }, null, ship).Count);
+            Eq("v17 B2: Static Grid is a default name", true, FamilyNames.IsGameDefault(FamilyNames.Stem("Static Grid 12")));
+        }
+
     }
 }

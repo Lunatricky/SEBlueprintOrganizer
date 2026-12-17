@@ -22,6 +22,7 @@ namespace SEBlueprintOrganizer.Core
         {
             new Regex(Sep + @"\bcopy(\s*\(\d+\))?$", RegexOptions.Compiled | RegexOptions.IgnoreCase),                                   // " - Copy", "Copy (2)"
             new Regex(@"\s*\(\d+\)$", RegexOptions.Compiled),                                                                            // "(1)"
+            new Regex(@"[\s\-]*#\s?\d+$", RegexOptions.Compiled),                                                                        // "#1"
             new Regex(Sep + @"\b(\d{4}[-.]\d{1,2}([-.]\d{1,2})?|\d{1,2}[-.]\d{1,2}[-.]\d{2,4}|(19|20)\d{6})$", RegexOptions.Compiled),    // dates
             new Regex(Sep + @"\bv\.?\s?\d+(\.\d+)*[a-z]?$", RegexOptions.Compiled | RegexOptions.IgnoreCase),                              // v3, v2.1, V 2
             new Regex(Sep + @"\bmk\.?\s?(\d+|[ivx]+)$", RegexOptions.Compiled | RegexOptions.IgnoreCase),                                 // Mk2, MkII, Mk 3
@@ -49,6 +50,14 @@ namespace SEBlueprintOrganizer.Core
             }
             return s;
         }
+
+        /// <summary>
+        /// v17 B2: the names the game gives a new grid ("Small Grid 4415", "Large Grid", "Static Grid", and the Chinese ones). The number is a random id, so
+        /// two of them are different builds: never suggested as a family, never a one-click family.
+        /// </summary>
+        public static readonly string[] GameDefaults = { "small grid", "large grid", "static grid", "小型网格", "大型网格", "静态网格" };
+
+        public static bool IsGameDefault(string stem) { return GameDefaults.Contains((stem ?? "").Trim().ToLowerInvariant()); }
 
         /// <summary>The stem two names must share to belong to one family: <see cref="Clean"/> in lower case.</summary>
         public static string Stem(string name) { return Clean(name).ToLowerInvariant(); }
