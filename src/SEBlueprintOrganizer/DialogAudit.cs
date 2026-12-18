@@ -869,6 +869,7 @@ namespace SEBlueprintOrganizer
                     var longNote = "possible duplicates  ·  box: select the older copies  ·  Kill all older copies in this family keeps the newest and the most complete";
                     int grown = OrganizerForm.WhyRowHeight(longNote, grid.Font, 220, grid.RowTemplate.Height);
                     if (grown <= grid.RowTemplate.Height) fail("a wrapped Why does not grow the row");
+                    f.FitDupWhyRows(true);
                     foreach (DataGridViewRow row in grid.Rows)
                     {
                         var text = Convert.ToString(row.Cells["why"].Value ?? "");
