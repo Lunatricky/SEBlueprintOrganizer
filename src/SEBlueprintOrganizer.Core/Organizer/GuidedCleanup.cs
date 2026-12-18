@@ -65,6 +65,8 @@ namespace SEBlueprintOrganizer.Core
         public List<GuidedMove> Moves;
         /// <summary>Blueprint keys the player chose to bin. Null bins every safe copy on a duplicate step that was not skipped.</summary>
         public List<string> Binned;
+        /// <summary>Round-1 family keys confirmed in step 2 (<c>family:pike</c>). Null keeps every round-1 family, which is the preview. An empty list confirms none, so step 3 does not bin their older copies.</summary>
+        public List<string> ConfirmedRound1Families;
     }
 
     /// <summary>v18: how to build one guided pass. Null uses the defaults (25 rows, the whole library, the preview choices).</summary>
@@ -379,16 +381,37 @@ namespace SEBlueprintOrganizer.Core
 
         public static string RowKey(string blueprintKey) { return "row:" + BlueprintKey(blueprintKey); }
 
-        /// <summary>Blueprint keys shown as decisions (not a repeated keeper, not a context row).</summary>
-        public static List<string> ShownKeys(GuidedFlow flow)
+        /// <summary>
+        /// Blueprint keys shown as decisions (not a repeated keeper, not a context row).
+        /// A step in <see cref="GuidedProgress.SkippedSteps"/> adds nothing. A key that still has a decision row on a skipped step stays unseen, so finishing step 2 does not hide step 3's older copies on the next delta run.
+        /// </summary>
+        public static List<string> ShownKeys(GuidedFlow flow, GuidedProgress progress = null)
         {
             var list = new List<string>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var held = HeldBySkipped(flow, progress);
             if (flow == null || flow.Steps == null) return list;
             foreach (var step in flow.Steps)
+            {
+                if (step == null || (progress != null && Has(progress.SkippedSteps, step.Number))) continue;
                 foreach (var row in DecisionRows(step))
-                    if (row != null && !string.IsNullOrEmpty(row.Key) && seen.Add(row.Key)) list.Add(row.Key);
+                    if (row != null && !string.IsNullOrEmpty(row.Key) && !held.Contains(row.Key) && seen.Add(row.Key)) list.Add(row.Key);
+            }
             return list;
+        }
+
+        /// <summary>Decision-row keys on steps the player skipped. Those blueprints were not reviewed.</summary>
+        static HashSet<string> HeldBySkipped(GuidedFlow flow, GuidedProgress progress)
+        {
+            var held = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (flow == null || flow.Steps == null || progress == null || progress.SkippedSteps == null) return held;
+            foreach (var step in flow.Steps)
+            {
+                if (step == null || !Has(progress.SkippedSteps, step.Number)) continue;
+                foreach (var row in DecisionRows(step))
+                    if (row != null && !string.IsNullOrEmpty(row.Key)) held.Add(row.Key);
+            }
+            return held;
         }
 
         public static List<GuidedRow> DecisionRows(GuidedStep step)
@@ -431,7 +454,7 @@ namespace SEBlueprintOrganizer.Core
 
             var families1 = OrderFamilies(plan.Families.Where(f => f != null && f.Suggested && f.Round == 1)).ToList();
             var families2 = OrderRound2(plan.Families.Where(f => f != null && f.Suggested && f.Round == 2)).ToList();
-            var raw3 = DupBlocks(plan, families1, acc.Moved, left);
+            var raw3 = DupBlocks(plan, families1, acc.Moved, left, ConfirmedRound1(options.Decisions));
             var raw5 = SecondDupBlocks(plan2, acc, left, KeysOf(raw3));
             var blocks2 = Present(FamilyBlocks(families1, plan, list, rules, false), left, seen, onlyNew, options.Name);
             var blocks4 = Present(Round2Blocks(families2, plan, list, rules), left, seen, onlyNew, options.Name);
@@ -903,7 +926,16 @@ namespace SEBlueprintOrganizer.Core
             return block;
         }
 
-        static List<GuidedBlock> DupBlocks(RootPlan plan, List<RootFamily> families, HashSet<string> moved, HashSet<string> left)
+        static HashSet<string> ConfirmedRound1(GuidedDecisions decisions)
+        {
+            if (decisions == null || decisions.ConfirmedRound1Families == null) return null;
+            var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var key in decisions.ConfirmedRound1Families)
+                if (!string.IsNullOrWhiteSpace(key)) set.Add(Norm(key));
+            return set;
+        }
+
+        static List<GuidedBlock> DupBlocks(RootPlan plan, List<RootFamily> families, HashSet<string> moved, HashSet<string> left, HashSet<string> confirmed)
         {
             var blocks = new List<GuidedBlock>();
             if (plan == null) return blocks;
@@ -913,7 +945,7 @@ namespace SEBlueprintOrganizer.Core
             int certainty = families.Count;
             foreach (var fam in families)
             {
-                if (fam == null || left.Contains(FamilyKey(fam))) { certainty--; continue; }
+                if (fam == null || left.Contains(FamilyKey(fam)) || (confirmed != null && !confirmed.Contains(FamilyKey(fam)))) { certainty--; continue; }
                 foreach (var group in groups)
                 {
                     if (group == null) continue;

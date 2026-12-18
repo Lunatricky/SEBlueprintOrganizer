@@ -106,6 +106,11 @@ namespace SEBlueprintOrganizer.Core.Tests
             Eq("v18 accepting no round-2 family leaves round 2 with nothing to bin", "", SafeNames(none.Step(5)));
             Eq("v18 a round-2 family that was not accepted is not created", 4, none.Step(6).Wrap.FamiliesCreated);
 
+            var pair = new[] { Bp18("Pike", 2), Bp18("Pike_2", 1), Bp18("Mantis", 2), Bp18("Mantis_2", 1) };
+            Eq("v18 both round-1 families bin an older copy when none were unselected", "Mantis_2, Pike_2", SafeNames(GuidedCleanup.Build(pair).Step(3)));
+            var unselected = GuidedCleanup.Build(pair, null, new GuidedOptions { Decisions = new GuidedDecisions { ConfirmedRound1Families = new List<string> { "family:mantis" } } });
+            Eq("v18 unselecting a round-1 family keeps its older copies out of step 3", "Mantis_2", SafeNames(unselected.Step(3)));
+
             var moved = GuidedCleanup.Build(entries, null, new GuidedOptions
             {
                 Decisions = new GuidedDecisions { Moves = new List<GuidedMove> { new GuidedMove { Key = "ships/beluga", Family = "Archive" } } },
@@ -258,6 +263,25 @@ namespace SEBlueprintOrganizer.Core.Tests
             GuidedCleanup.SkipStep(skipped, 3);
             var held = GuidedCleanup.Build(new[] { Bp18("Pike", 2), Bp18("Pike_2", 1) }, skipped);
             Eq("v18 skipping the duplicate step leaves its copies out of the bin", true, held.Step(6).Wrap.CopiesBinned == 0 && held.Step(6).Wrap.Skipped >= 1 && held.Step(3).SafeKills == 1);
+
+            var pike = new List<BpEntry> { Bp18("Pike", 2), Bp18("Pike_2", 1) };
+            var skip3 = new GuidedProgress();
+            GuidedCleanup.CompleteStep(skip3, 2);
+            GuidedCleanup.SkipStep(skip3, 3);
+            var shown3 = GuidedCleanup.Build(pike);
+            GuidedCleanup.FinishRun(skip3, GuidedCleanup.ShownKeys(shown3, skip3));
+            Eq("v18 a skipped step 3 does not mark the older copy as seen", false, skip3.SeenKeys.Any(k => k.IndexOf("pike_2", StringComparison.OrdinalIgnoreCase) >= 0));
+            GuidedCleanup.BeginRun(skip3, false);
+            Eq("v18 skipping step 3 leaves the older copy visible on the next delta run", "Pike_2", SafeNames(GuidedCleanup.Build(pike, skip3).Step(3)));
+
+            var turret = new List<BpEntry> { Bp18("GAU Turret", 2), Bp18("GAU Turret_2", 1) };
+            var skip4 = new GuidedProgress();
+            GuidedCleanup.SkipStep(skip4, 4);
+            var shown4 = GuidedCleanup.Build(turret);
+            Eq("v18 the prefix pair is a round-2 item before the run finishes", "GAU Turret", BlockNames(shown4.Step(4)));
+            GuidedCleanup.FinishRun(skip4, GuidedCleanup.ShownKeys(shown4, skip4));
+            GuidedCleanup.BeginRun(skip4, false);
+            Eq("v18 skipping step 4 leaves the round-2 family visible on the next delta run", "GAU Turret", BlockNames(GuidedCleanup.Build(turret, skip4).Step(4)));
 
             var dir = Path.Combine(Tmp, "v18-guided-" + Guid.NewGuid().ToString("N").Substring(0, 8));
             Directory.CreateDirectory(dir);
