@@ -866,7 +866,16 @@ namespace SEBlueprintOrganizer
                     var why = grid.Columns.Cast<DataGridViewColumn>().FirstOrDefault(c => c.Name == "why");
                     if (why == null || why.DefaultCellStyle.WrapMode != DataGridViewTriState.True) fail("the Why column does not wrap");
                     else if (why.MinimumWidth < 200) fail("the Why column is too narrow to read");
-                    if (grid.AutoSizeRowsMode != DataGridViewAutoSizeRowsMode.DisplayedCellsExceptHeaders) fail("a wrapped Why does not grow the row");
+                    var longNote = "possible duplicates  ·  box: select the older copies  ·  Kill all older copies in this family keeps the newest and the most complete";
+                    int grown = OrganizerForm.WhyRowHeight(longNote, grid.Font, 220, grid.RowTemplate.Height);
+                    if (grown <= grid.RowTemplate.Height) fail("a wrapped Why does not grow the row");
+                    foreach (DataGridViewRow row in grid.Rows)
+                    {
+                        var text = Convert.ToString(row.Cells["why"].Value ?? "");
+                        if (text.IndexOf("keeps the newest and the most complete", StringComparison.Ordinal) < 0) continue;
+                        int need = OrganizerForm.WhyRowHeight(text, grid.Font, why.Width, grid.RowTemplate.Height);
+                        if (row.Height < need) fail("a Why row is shorter than its note (" + row.Height + " < " + need + ", column " + why.Width + ")");
+                    }
                     ToolStripItem found = null;
                     foreach (ToolStripItem it in grid.ContextMenuStrip.Items)
                     {

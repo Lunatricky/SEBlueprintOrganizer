@@ -440,7 +440,10 @@ namespace SEBlueprintOrganizer
             var whyCol = AddCol(_dupGrid, "why", "Why", 320, fill: true);
             whyCol.MinimumWidth = 240;   // fill otherwise falls back to 80, and "box: select the older copies…" is cut at the right edge
             whyCol.DefaultCellStyle.WrapMode = DataGridViewTriState.True;
-            _dupGrid.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.DisplayedCellsExceptHeaders;   // a wrapped Why grows the row; the other columns stay fixed
+            // Fill reports a nominal width while the rows are measured, then paints the column narrower, so a built-in row autosize clips every line. FitDupWhyRows measures the width the cell actually has.
+            _dupGrid.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.None;
+            _dupGrid.ColumnWidthChanged += (o, e) => { if (e.Column != null && e.Column.Name == "why") FitDupWhyRows(); };
+            _dupGrid.Resize += (o, e) => FitDupWhyRows();
             _dupGrid.ShowCellToolTips = true;
             _dupGrid.CellToolTipTextNeeded += (o, e) =>
             {
@@ -756,7 +759,6 @@ namespace SEBlueprintOrganizer
             _dupTitleBase = "Duplicates  ·  " + Plural.N(_dupFams.Count, "copies group", "copies groups") + ", " + Plural.N(exact, "exact copy", "exact copies") + ", " + Plural.N(near, "near copy", "near copies") + (older > 0 ? ", " + Plural.N(older, "older version") : "") + (parts > 0 ? ", " + Plural.N(parts, "part") : "") + (docked > 0 ? ", " + Plural.N(docked, "docked") : "") + (_suggestions != null && _suggestions.Count > 0 ? ", " + Plural.N(_suggestions.Count, "possible copies group", "possible copies groups") : "") + (rootOlder > 0 ? ", " + Plural.N(rootOlder, "possible duplicate", "possible duplicates") + " in " + Plural.N(_rootDups.Count, "family", "families") : "");
             _dupTitle.Text = _dupTitleBase;
             var firstRow = _dupGrid.FirstDisplayedScrollingRowIndex;
-            var rowSize = _dupGrid.AutoSizeRowsMode;
             _dupGrid.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.None;   // measuring rows while they are cleared re-enters the grid
             _dupGrid.SuspendLayout();
             _dupGrid.Rows.Clear();
@@ -819,9 +821,52 @@ namespace SEBlueprintOrganizer
             _dupGrid.Rows.AddRange(rows.ToArray());
             GridSort.Apply(_dupGrid);
             _dupGrid.ResumeLayout();
-            _dupGrid.AutoSizeRowsMode = rowSize;
+            _dupGrid.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.None;
             if (firstRow >= 0 && firstRow < _dupGrid.Rows.Count) try { _dupGrid.FirstDisplayedScrollingRowIndex = firstRow; } catch { }
+            FitDupWhyRows();
             UpdateDupButton();
+        }
+
+        bool _fittingDupRows;
+
+        /// <summary>Height of a Why cell so the note wraps inside the column instead of being cut off at the right edge.</summary>
+        internal static int WhyRowHeight(string text, Font font, int columnWidth, int template)
+        {
+            if (template < 1) template = 30;
+            if (string.IsNullOrEmpty(text) || font == null || columnWidth < 40) return template;
+            // A few pixels inside the column: the grid paints inside the border, and a measure that uses the full width leaves the last word under the edge.
+            int w = Math.Max(10, columnWidth - 8);
+            var size = TextRenderer.MeasureText(text, font, new Size(w, int.MaxValue),
+                TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix);
+            return Math.Max(template, size.Height + 8);
+        }
+
+        /// <summary>Grow each Duplicates row so its Why note is fully visible at the column's current width.</summary>
+        void FitDupWhyRows()
+        {
+            if (_fittingDupRows || _dupGrid == null) return;
+            var why = _dupGrid.Columns["why"];
+            if (why == null || why.Width < 40) return;
+            _fittingDupRows = true;
+            try
+            {
+                int seen = -1;
+                for (int pass = 0; pass < 3; pass++)
+                {
+                    if (why.Width == seen) break;
+                    seen = why.Width;
+                    int template = _dupGrid.RowTemplate.Height;
+                    foreach (DataGridViewRow row in _dupGrid.Rows)
+                    {
+                        if (row == null || row.IsNewRow) continue;
+                        var text = Convert.ToString(row.Cells["why"].Value ?? "");
+                        var font = row.InheritedStyle != null && row.InheritedStyle.Font != null ? row.InheritedStyle.Font : _dupGrid.Font;
+                        int h = WhyRowHeight(text, font, seen, template);
+                        if (row.Height != h) row.Height = h;
+                    }
+                }
+            }
+            finally { _fittingDupRows = false; }
         }
 
         /// <summary>v12: does a Duplicates row match the search text (name, family, folder, status and why)?</summary>
