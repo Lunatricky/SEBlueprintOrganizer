@@ -437,7 +437,17 @@ namespace SEBlueprintOrganizer
             AddCol(_dupGrid, "delta", "vs baseline", 90, DataGridViewContentAlignment.MiddleRight);
             AddCol(_dupGrid, "changed", "Changed", 120);
             AddCol(_dupGrid, "dup", "Duplicate", 130);
-            AddCol(_dupGrid, "why", "Why", 260, fill: true);
+            var whyCol = AddCol(_dupGrid, "why", "Why", 320, fill: true);
+            whyCol.MinimumWidth = 240;   // fill otherwise falls back to 80, and "box: select the older copies…" is cut at the right edge
+            whyCol.DefaultCellStyle.WrapMode = DataGridViewTriState.True;
+            _dupGrid.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.DisplayedCellsExceptHeaders;   // a wrapped Why grows the row; the other columns stay fixed
+            _dupGrid.ShowCellToolTips = true;
+            _dupGrid.CellToolTipTextNeeded += (o, e) =>
+            {
+                if (e.RowIndex < 0 || e.ColumnIndex < 0 || _dupGrid.Columns[e.ColumnIndex].Name != "why") return;
+                var text = Convert.ToString(_dupGrid.Rows[e.RowIndex].Cells[e.ColumnIndex].Value ?? "");
+                if (text.Length > 0) e.ToolTipText = text;
+            };
             // v13: the family dropdown of each Possible copies row (other rows have no editable cell)
             var addto = new DataGridViewTextBoxColumn { Name = "addto", HeaderText = "Add to", Width = 190, SortMode = DataGridViewColumnSortMode.NotSortable };
             _dupGrid.Columns.Add(addto);
@@ -746,6 +756,8 @@ namespace SEBlueprintOrganizer
             _dupTitleBase = "Duplicates  ·  " + Plural.N(_dupFams.Count, "copies group", "copies groups") + ", " + Plural.N(exact, "exact copy", "exact copies") + ", " + Plural.N(near, "near copy", "near copies") + (older > 0 ? ", " + Plural.N(older, "older version") : "") + (parts > 0 ? ", " + Plural.N(parts, "part") : "") + (docked > 0 ? ", " + Plural.N(docked, "docked") : "") + (_suggestions != null && _suggestions.Count > 0 ? ", " + Plural.N(_suggestions.Count, "possible copies group", "possible copies groups") : "") + (rootOlder > 0 ? ", " + Plural.N(rootOlder, "possible duplicate", "possible duplicates") + " in " + Plural.N(_rootDups.Count, "family", "families") : "");
             _dupTitle.Text = _dupTitleBase;
             var firstRow = _dupGrid.FirstDisplayedScrollingRowIndex;
+            var rowSize = _dupGrid.AutoSizeRowsMode;
+            _dupGrid.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.None;   // measuring rows while they are cleared re-enters the grid
             _dupGrid.SuspendLayout();
             _dupGrid.Rows.Clear();
             var rows = new List<DataGridViewRow>();
@@ -807,6 +819,7 @@ namespace SEBlueprintOrganizer
             _dupGrid.Rows.AddRange(rows.ToArray());
             GridSort.Apply(_dupGrid);
             _dupGrid.ResumeLayout();
+            _dupGrid.AutoSizeRowsMode = rowSize;
             if (firstRow >= 0 && firstRow < _dupGrid.Rows.Count) try { _dupGrid.FirstDisplayedScrollingRowIndex = firstRow; } catch { }
             UpdateDupButton();
         }

@@ -827,6 +827,10 @@ namespace SEBlueprintOrganizer
                 if (grid == null || grid.ContextMenuStrip == null) fail("Duplicates grid has no menu");
                 else
                 {
+                    var why = grid.Columns.Cast<DataGridViewColumn>().FirstOrDefault(c => c.Name == "why");
+                    if (why == null || why.DefaultCellStyle.WrapMode != DataGridViewTriState.True) fail("the Why column does not wrap");
+                    else if (why.MinimumWidth < 200) fail("the Why column is too narrow to read");
+                    if (grid.AutoSizeRowsMode != DataGridViewAutoSizeRowsMode.DisplayedCellsExceptHeaders) fail("a wrapped Why does not grow the row");
                     ToolStripItem found = null;
                     foreach (ToolStripItem it in grid.ContextMenuStrip.Items)
                     {
