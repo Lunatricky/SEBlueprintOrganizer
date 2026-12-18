@@ -210,6 +210,9 @@ namespace SEBlueprintOrganizer
             {
                 if (!S.FamilySuggestShown && st.Total > 0 && !Program.NoActivate && Environment.GetEnvironmentVariable("BPO_NO_PROMPT") != "1")
                     BeginInvoke(new Action(() => ShowSuggestedFamilies(true)));
+                // v18 V: Guided cleanup opens on its own once, and only for an interactive window (never CLI, headless, or selftest)
+                if (GuidedCleanup.OpenOnFirstRun(S.Guided) && st.Total > 0 && !Program.NoActivate && Environment.GetEnvironmentVariable("BPO_NO_PROMPT") != "1")
+                    BeginInvoke(new Action(() => ShowGuidedCleanup(true)));
             };
             // v17 D: declines the first v17 builds kept in settings.json move into the notes files first (once)
             if (st.Total > 0 && S.FamilySuggestDeclined != null && S.FamilySuggestDeclined.Count > 0) MigrateFamilyDeclines(auto); else auto();
@@ -285,6 +288,7 @@ namespace SEBlueprintOrganizer
             };
             tools.DropDownItems.Add(showHidden);
             tools.DropDownItems.Add(Item("Suggested families…", () => ShowSuggestedFamilies(false)));   // v17
+            tools.DropDownItems.Add(Item("Guided cleanup…", () => ShowGuidedCleanup(false)));   // v18 V
             tools.DropDownItems.Add(Item("Family rules…", ShowFamilyRules));   // v17 C
             tools.DropDownItems.Add(Item("Open settings.json", () => { try { Process.Start("notepad.exe", "\"" + Program.SettingsPath + "\""); } catch (Exception ex) { Error(ex); } }));
             tools.DropDownItems.Add(Item("Open log (bpo.log)", () => { try { Process.Start("notepad.exe", "\"" + AppPaths.LogPath + "\""); } catch (Exception ex) { Error(ex); } }));
@@ -306,6 +310,11 @@ namespace SEBlueprintOrganizer
                 _tabButtons[key] = b;
                 _tabs.Controls.Add(b);
             }
+            var guided = Theme.Button("Guided cleanup…");
+            guided.AccessibleName = "Guided cleanup";
+            guided.Margin = new Padding(18, 0, 0, 0);
+            guided.Click += (o, e) => ShowGuidedCleanup(false);
+            _tabs.Controls.Add(guided);
             top.Controls.Add(_tabs);
 
             var ss = new StatusStrip { BackColor = Theme.Side, ForeColor = Theme.Dim, Renderer = new ToolStripProfessionalRenderer(new DarkColors()), SizingGrip = false };
@@ -1359,6 +1368,38 @@ namespace SEBlueprintOrganizer
                 s => SetStatus("Snapshot " + s.ArchiveName + " (" + FmtSize(s.PackedBytes) + ")"));
         }
 
+        /// <summary>
+        /// v18 V: Guided cleanup already asked what will be binned and what was left for a check. This only snapshots into the 30-day bin and deletes.
+        /// The callback gets the blueprints that were deleted. Returns false when nothing was started.
+        /// </summary>
+        internal bool KillGuidedCopies(List<BpEntry> list, Action<List<BpEntry>> done)
+        {
+            list = (list ?? new List<BpEntry>()).Where(e => e != null && !string.IsNullOrEmpty(e.Path)).GroupBy(e => e.Path, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList();
+            if (list.Count == 0 || H == null) return false;
+            var stop = BeginBatch();
+            Bg("Killing " + Plural.N(list.Count, "blueprint"), () =>
+            {
+                return BatchRun.Run(list, e =>
+                {
+                    LibraryOps.Delete(H, e.Path, e.Family);
+                    return new KeyValuePair<BatchItemState, string>(BatchItemState.Done, "deleted");
+                }, stop, (i, n, e) => Progress("Killing " + i + " of " + n + ": " + (string.IsNullOrEmpty(e.RelPath) ? e.Name : e.RelPath)));
+            }, r =>
+            {
+                EndBatch();
+                var text = "Kill: " + r.Summary("deleted") + "; recycle bin " + H.BinRoot + " (restorable for " + HistoryStore.BinDays + " days)";
+                SetStatus(text);
+                if (_detailEntry != null && r.Items.Any(x => x.State == BatchItemState.Done && x.Item.Path == _detailEntry.Path)) CloseDetail();
+                RefreshIndex();
+                IWin32Window owner = this;
+                foreach (Form f in Application.OpenForms)
+                    if (f is GuidedCleanupDialog && !f.IsDisposed) owner = f;
+                ShowBatchSummary("Kill", text, r.Items.Where(x => x.State != BatchItemState.Done).Select(x => KindWord(x.State) + "  " + x.Item.RelPath + (string.IsNullOrEmpty(x.Message) ? "" : "  (" + x.Message + ")")), owner);
+                if (done != null) done(r.Items.Where(x => x.State == BatchItemState.Done).Select(x => x.Item).ToList());
+            });
+            return true;
+        }
+
         internal void DeleteBlueprints(List<BpEntry> list) { DeleteBlueprints(list, null); }
 
         /// <param name="note">v18 O: extra confirm line, for copies Kill all left for the user to check. Null for an ordinary kill.</param>
@@ -1410,12 +1451,13 @@ namespace SEBlueprintOrganizer
         }
 
         /// <summary>v12: the end summary of a batch (done, skipped, not started, with the blueprints that were not done). Test only: BPO_NO_PROMPT=1 shows it without waiting.</summary>
-        internal Form ShowBatchSummary(string title, string text, IEnumerable<string> lines)
+        internal Form ShowBatchSummary(string title, string text, IEnumerable<string> lines, IWin32Window owner = null)
         {
             var l = lines.ToList();
             var d = new BatchSummaryDialog(title, text, l);
-            if (Environment.GetEnvironmentVariable("BPO_NO_PROMPT") == "1") { d.StartPosition = FormStartPosition.CenterParent; d.Show(this); }
-            else { using (d) d.ShowDialog(this); }
+            var own = owner ?? this;
+            if (Environment.GetEnvironmentVariable("BPO_NO_PROMPT") == "1") { d.StartPosition = FormStartPosition.CenterParent; d.Show(own); }
+            else { using (d) d.ShowDialog(own); }
             return d;
         }
 

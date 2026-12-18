@@ -179,6 +179,36 @@ namespace SEBlueprintOrganizer
             });
         }
 
+        /// <summary>
+        /// v18 V: Guided cleanup over the whole library. Families and kills use the snapshot-first paths. <paramref name="auto"/> is the one opening
+        /// after the first scan; a test run or a command that must not wait on a window returns without showing it. Opening it remembers that it was shown.
+        /// </summary>
+        internal void ShowGuidedCleanup(bool auto = false)
+        {
+            if (Idx == null) return;
+            if (auto && (Program.NoActivate || Environment.GetEnvironmentVariable("BPO_NO_PROMPT") == "1")) return;
+            if (S.Guided == null) S.Guided = new GuidedProgress();
+            GuidedCleanup.MarkShown(S.Guided);
+            SaveSettingsQuiet();
+            var actions = new GuidedCleanupActions
+            {
+                Assign = AssignSuggestedNow,
+                RenameExisting = RenameSuggestedFamily,
+                FamilyNames = () => UserFamilyNames(),
+                Library = () => Entries.ToList(),
+                Rules = RootRules.From(S),
+                Kill = KillGuidedCopies,
+                AfterJob = ResetBusyCursors,
+                Save = SaveSettingsQuiet,
+            };
+            using (var d = new GuidedCleanupDialog(Entries.ToList(), S.Guided, RootRules.From(S), actions))
+            {
+                d.ShowDialog(this);
+                SaveSettingsQuiet();
+                if (d.Changed) { Idx.UpdateSidecars(); Reload(); }
+            }
+        }
+
         /// <summary>v18 N: write userFamily now (snapshot first). Used by Make separate family and Move to family while Suggested families is open.</summary>
         internal bool AssignSuggestedNow(List<BpEntry> list, string family)
         {
