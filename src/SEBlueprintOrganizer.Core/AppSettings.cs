@@ -63,6 +63,8 @@ namespace SEBlueprintOrganizer.Core
         [DataMember(Order = 29, EmitDefaultValue = false)] public List<string> RootNeverWords;
         /// <summary>v18: prefix tags (GAU, UEA, …) whose families use a two-word root (null = the defaults). An emptied list stays empty.</summary>
         [DataMember(Order = 30, EmitDefaultValue = false)] public List<string> RootPrefixTags;
+        /// <summary>v18: guided library cleanup progress (step, skips, leave-it-alone, and blueprint keys already shown). Null until the player opens it. A preference, never a family.</summary>
+        [DataMember(Order = 31, EmitDefaultValue = false)] public GuidedProgress Guided;
 
         public string HistoryRoot
         {
