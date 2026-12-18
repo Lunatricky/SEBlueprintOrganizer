@@ -426,6 +426,33 @@ namespace SEBlueprintOrganizer.Core
             return list;
         }
 
+        /// <summary>The short note on a group header. A series, a join or a multi-family row keeps its own note. An offer names the family. A new family says so.</summary>
+        public static string HeaderNote(GuidedBlock block)
+        {
+            if (block == null) return "";
+            if (!string.IsNullOrWhiteSpace(block.Note)) return block.Note.Trim();
+            if (!string.IsNullOrWhiteSpace(block.Existing)) return "offered to join \"" + block.Existing.Trim() + "\"";
+            if (block.Kind == "family") return "new family";
+            return "";
+        }
+
+        /// <summary>The header box matches the rows it covers: every one selected, some, or none.</summary>
+        public static TickState HeaderSelect(IList<GuidedRow> rows)
+        {
+            int n = 0, on = 0;
+            if (rows != null)
+            {
+                foreach (var row in rows)
+                {
+                    if (row == null) continue;
+                    n++;
+                    if (row.Selected) on++;
+                }
+            }
+            if (n == 0 || on == 0) return TickState.None;
+            return on == n ? TickState.All : TickState.Some;
+        }
+
         /// <summary>
         /// The six steps. <paramref name="progress"/> null is the first pass: everything, nothing left alone.
         /// Round-2 family choices are applied on copies of the entries, so the caller's blueprints stay as they were.

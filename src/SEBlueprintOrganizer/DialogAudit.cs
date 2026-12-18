@@ -5,6 +5,7 @@ using System.Linq;
 using System.Drawing;
 using System.Windows.Forms;
 using SEBlueprintOrganizer.Core;
+using CheckState = System.Windows.Forms.CheckState;
 
 namespace SEBlueprintOrganizer
 {
@@ -769,7 +770,7 @@ namespace SEBlueprintOrganizer
                         {
                             var noteText = Convert.ToString(row.Cells["note"].Value ?? "");
                             if (HasTick(noteText)) fail("a note says tick");
-                            var on = row.Cells["sel"].Value is bool && (bool)row.Cells["sel"].Value;
+                            var on = CellSelected(row.Cells["sel"].Value);
                             if (noteText.IndexOf("check before you select it", StringComparison.OrdinalIgnoreCase) >= 0 && !on) seriesOff = true;
                             if (noteText.IndexOf("newest", StringComparison.OrdinalIgnoreCase) >= 0 && on) newestOn = true;
                         }
@@ -792,6 +793,35 @@ namespace SEBlueprintOrganizer
                         }
                     }
                     if (!leave) fail("step 4 has no family list");
+                    bool oddball = false, turret = false;
+                    if (grid != null)
+                    {
+                        foreach (DataGridViewRow row in grid.Rows)
+                        {
+                            var hit = row.Tag as GuidedHit;
+                            if (hit == null || !hit.Header || hit.Block == null) continue;
+                            var name = hit.Block.Name ?? "";
+                            var note = Convert.ToString(row.Cells["note"].Value ?? "");
+                            if (name == "Oddball")
+                            {
+                                oddball = true;
+                                if (note.IndexOf("offered to join", StringComparison.OrdinalIgnoreCase) < 0 || note.IndexOf("SHS Oddball", StringComparison.Ordinal) < 0)
+                                    fail("Oddball header note does not name the family (" + note + ")");
+                                if (!CellSelected(row.Cells["sel"].Value))
+                                    fail("Oddball header box does not match its selected row (" + row.Cells["sel"].Value + ")");
+                            }
+                            if (name == "GAU Turret")
+                            {
+                                turret = true;
+                                if (string.IsNullOrWhiteSpace(note)) fail("GAU Turret header has no note");
+                                var box = row.Cells["sel"].Value;
+                                if (!(box is CheckState) || (CheckState)box != CheckState.Indeterminate)
+                                    fail("GAU Turret header box is not mixed (" + (box == null ? "null" : box.ToString()) + ")");
+                            }
+                        }
+                    }
+                    if (!oddball) fail("step 4 has no Oddball header");
+                    if (!turret) fail("step 4 has no GAU Turret header");
 
                     d.ShowStep(3);
                     if (d.IsHandleCreated) fail("showing step 3 created the window");
@@ -810,6 +840,12 @@ namespace SEBlueprintOrganizer
         }
 
         static bool HasTick(string text) { return text != null && text.IndexOf("tick", StringComparison.OrdinalIgnoreCase) >= 0; }
+
+        static bool CellSelected(object value)
+        {
+            if (value is bool) return (bool)value;
+            return value is CheckState && (CheckState)value == CheckState.Checked;
+        }
 
         /// <summary>v18 M: the Duplicates tab has Kill all older copies in this family, on the button and on the menu. Nothing is killed.</summary>
         static int V18SurfaceCheck(OrganizerForm f)

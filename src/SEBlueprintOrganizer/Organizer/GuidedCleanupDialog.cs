@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
 using SEBlueprintOrganizer.Core;
+using CheckState = System.Windows.Forms.CheckState;
 
 namespace SEBlueprintOrganizer
 {
@@ -148,7 +149,11 @@ namespace SEBlueprintOrganizer
             _g.ReadOnly = false;
             _g.ShowCellToolTips = true;
             _g.EditMode = DataGridViewEditMode.EditOnKeystrokeOrF2;
-            _g.Columns.Add(new DataGridViewCheckBoxColumn { Name = "sel", HeaderText = "Select", Width = 64, ReadOnly = true });
+            var selCol = new DataGridViewCheckBoxColumn { Name = "sel", HeaderText = "Select", Width = 64, ReadOnly = true, ThreeState = true };
+            selCol.TrueValue = true;   // member rows stay bool, so a selected row is still true
+            selCol.FalseValue = false;
+            selCol.IndeterminateValue = CheckState.Indeterminate;   // a header with only some rows selected
+            _g.Columns.Add(selCol);
             OrganizerForm.AddCol(_g, "name", "Name", 240);
             OrganizerForm.AddCol(_g, "family", "Family", 180);
             OrganizerForm.AddCol(_g, "note", "Note", 280, fill: true);
@@ -482,13 +487,15 @@ namespace SEBlueprintOrganizer
             var decisions = DecisionRows(block).Where(r => !Handled(r)).ToList();
             bool dup = IsDup(_step);
             var relevant = dup ? decisions.Where(r => !r.NeedsCheck).ToList() : decisions;
-            bool on = relevant.Count > 0 && relevant.All(r => r.Selected);
+            var state = GuidedCleanup.HeaderSelect(relevant);
             var name = HeaderName(block);
-            var note = block.Note ?? "";
-            int i = _g.Rows.Add(on, name, "", note);
+            var note = GuidedCleanup.HeaderNote(block);
+            object box = state == TickState.All ? (object)true : state == TickState.Some ? (object)CheckState.Indeterminate : false;
+            int i = _g.Rows.Add(box, name, "", note);
             var gridRow = _g.Rows[i];
             gridRow.Tag = new GuidedHit { Header = true, Block = block };
             gridRow.Cells["note"].ToolTipText = note;
+            if (state == TickState.Some) gridRow.Cells["sel"].ToolTipText = "Some of these rows are selected";
             if (_step == GuidedCleanup.Families2) SetFamilyCell(gridRow, block, null, Choices(block), HeaderChoice(block));
         }
 

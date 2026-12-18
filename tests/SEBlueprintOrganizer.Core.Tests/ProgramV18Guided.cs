@@ -36,6 +36,19 @@ namespace SEBlueprintOrganizer.Core.Tests
             return string.Join(", ", GuidedCleanup.DecisionRows(step).Where(r => r.NeedsCheck).Select(r => r.Name).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToArray());
         }
 
+        static List<GuidedRow> DecisionOf(GuidedBlock block)
+        {
+            var list = new List<GuidedRow>();
+            if (block == null || block.Variants == null) return list;
+            foreach (var variant in block.Variants)
+            {
+                if (variant == null) continue;
+                if (variant.Keepers != null) foreach (var row in variant.Keepers) if (row != null && !row.Context && !row.Repeated) list.Add(row);
+                if (variant.Older != null) foreach (var row in variant.Older) if (row != null && !row.Context && !row.Repeated) list.Add(row);
+            }
+            return list;
+        }
+
         static string BlockNames(GuidedStep step)
         {
             if (step == null || step.Screens == null) return "";
@@ -78,6 +91,13 @@ namespace SEBlueprintOrganizer.Core.Tests
             var join = step4.Screens.SelectMany(s => s.Blocks).First(b => b.Kind == "join");
             Eq("v18 an offer, a wide family, a multi-family row and a join can all be left alone", true, offer.LeaveAloneOption && wide.LeaveAloneOption && multi.LeaveAloneOption && join.LeaveAloneOption);
             Eq("v18 the offer pins the family the blueprint would join", "SHS Oddball", offer.Picker[0]);
+            Eq("v18 the offer header names the family it would join", "offered to join \"SHS Oddball\"", GuidedCleanup.HeaderNote(offer));
+            Eq("v18 the offer header is selected when its row is", TickState.All, GuidedCleanup.HeaderSelect(DecisionOf(offer)));
+            Eq("v18 a wide family header says it is a new family", "new family", GuidedCleanup.HeaderNote(wide));
+            Eq("v18 the wide family header is mixed when only the keeper is selected", TickState.Some, GuidedCleanup.HeaderSelect(DecisionOf(wide)));
+            Eq("v18 the join header keeps the hull note", "built from the same hull as Pike, Pike_2", GuidedCleanup.HeaderNote(join));
+            Eq("v18 the join header is clear while the row is unselected", TickState.None, GuidedCleanup.HeaderSelect(DecisionOf(join)));
+            Eq("v18 a header box is clear when no row is passed", TickState.None, GuidedCleanup.HeaderSelect(null));
             Eq("v18 the multi-family picker lists the matching root first", "Beluga", multi.Picker[0]);
             Eq("v18 the multi-family row names Carminho Beluga", "Carminho Beluga", multi.Variants[0].Keepers[0].Name);
             Eq("v18 the join pins the hull family and starts unselected", true, join.Existing == "Pike" && join.Picker[0] == "Pike" && !join.Variants[0].Keepers[0].Selected && join.Variants[0].Keepers[0].Status == "join?");
