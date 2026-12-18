@@ -999,7 +999,8 @@ namespace SEBlueprintOrganizer
                 separate.Text = n > 1 ? "Make separate family (" + n + ")" : "Make separate family";
                 move.Text = n > 1 ? "Move to family (" + n + ")" : "Move to family";
                 rename.Enabled = familyStep && CurrentBlock() != null;
-                if (!familyStep && n == 0 && CurrentBlock() == null) e.Cancel = true;
+                // A duplicate step has no family actions, so the menu stays closed.
+                if (!familyStep || (n == 0 && CurrentBlock() == null)) e.Cancel = true;
             };
             return menu;
         }

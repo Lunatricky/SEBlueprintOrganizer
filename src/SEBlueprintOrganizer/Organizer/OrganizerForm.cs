@@ -205,14 +205,15 @@ namespace SEBlueprintOrganizer
             if (st.Total == 0) ShowBanner("No blueprints found under " + P.BlueprintsDir + " (a blueprint is a folder with a bp.sbc).", Theme.Warn, -1, true);
             else if (st.Errors > 0) ShowBanner(Plural.N(st.Errors, "blueprint") + " could not be read; they are listed with ERROR in the Status column.  " + st, Theme.Warn, -1, false);
             else _banner.Visible = false;
-            // v17: Suggested families opens on its own once, after the first scan (never in test runs: they must not wait on a dialog)
+            // v17: Suggested families opens on its own once, after the first scan (never in test runs: they must not wait on a dialog).
+            // v18 X: a fresh install opens Guided cleanup only. Suggested families waits until that first opening is done.
             Action auto = () =>
             {
-                if (!S.FamilySuggestShown && st.Total > 0 && !Program.NoActivate && Environment.GetEnvironmentVariable("BPO_NO_PROMPT") != "1")
-                    BeginInvoke(new Action(() => ShowSuggestedFamilies(true)));
                 // v18 V: Guided cleanup opens on its own once, and only for an interactive window (never CLI, headless, or selftest)
                 if (GuidedCleanup.OpenOnFirstRun(S.Guided) && st.Total > 0 && !Program.NoActivate && Environment.GetEnvironmentVariable("BPO_NO_PROMPT") != "1")
                     BeginInvoke(new Action(() => ShowGuidedCleanup(true)));
+                else if (!S.FamilySuggestShown && st.Total > 0 && !Program.NoActivate && Environment.GetEnvironmentVariable("BPO_NO_PROMPT") != "1")
+                    BeginInvoke(new Action(() => ShowSuggestedFamilies(true)));
             };
             // v17 D: declines the first v17 builds kept in settings.json move into the notes files first (once)
             if (st.Total > 0 && S.FamilySuggestDeclined != null && S.FamilySuggestDeclined.Count > 0) MigrateFamilyDeclines(auto); else auto();
