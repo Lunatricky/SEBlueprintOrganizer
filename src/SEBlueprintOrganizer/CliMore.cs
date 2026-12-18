@@ -32,7 +32,7 @@ v13 user-made FAMILIES (related but different builds; members are never offered 
   bpo family remove <blueprint> [<blueprint>...] [--dry-run]                take out of its family
   bpo family candidates <blueprint>     the families it could join, best first (best-matching member; then more builds, then newest), and its one-click family
   bpo family propose [--name TEXT]      Suggested families (read only): blueprints in no family that share a name, as families to create
-  bpo family plan [--name TEXT]         Guided cleanup plan (read only): one family per root, keepers, possible duplicates and grid-id matches. Writes nothing
+  bpo family plan [--name TEXT] [--guided]   Guided cleanup plan (read only): one family per root, keepers, possible duplicates and grid-id matches. --guided prints the six steps. Writes nothing
   bpo family rules                      the Family rules lists in use (words to ignore, words that split, names kept together)
   bpo family migrate-declines [--dry-run]  move declined suggestions kept in settings.json (first v17 builds) into the notes files
   bpo family migrate [--as-family B[,B]] [--as-copies B[,B]] [--bin] [--apply]
@@ -226,13 +226,8 @@ Recipes (recipe.json next to a project's blueprint-organizer.json):
         /// <summary>v18: the guided-cleanup plan. Read only: no family, no notes file and no blueprint is written.</summary>
         static int FamilyPlan(BlueprintIndex idx, Pusher p, Args a)
         {
-            foreach (var e in idx.Entries)
-            {
-                if (e == null || e.Error != null || e.CoreIdsV == CoreGrids.Version || string.IsNullOrEmpty(e.Path)) continue;
-                var read = BlueprintIndex.Parse(e.Path);
-                if (read.Error != null) continue;
-                e.CoreGridIds = read.CoreGridIds; e.LooseGridIds = read.LooseGridIds; e.MainGridId = read.MainGridId; e.CoreBlocks = read.CoreBlocks; e.CoreIdsV = read.CoreIdsV;
-            }
+            FillPlanCores(idx);
+            if (a.Has("--guided")) return GuidedPlan(idx, p, a);
             var plan = RootFamilies.Build(idx.Entries, RootRules.From(p.S));
             var q = a.Get("--name");
             var fams = plan.Families.Where(f => f.Suggested && PlanMatch(f, q)).ToList();
@@ -252,6 +247,26 @@ Recipes (recipe.json next to a project's blueprint-organizer.json):
             PrintIdLines("Same build: ", plan.IdGroups.Where(g => g.SameBuild && IdHit(g, q)));
             PrintIdLines("Docked grid: ", plan.IdGroups.Where(g => !g.SameBuild && IdHit(g, q)));
             return 0;
+        }
+
+        /// <summary>v18 S: the six-step preview. The name filter is applied after the plan is built. Settings and blueprints are not written.</summary>
+        static int GuidedPlan(BlueprintIndex idx, Pusher p, Args a)
+        {
+            var flow = GuidedCleanup.Build(idx.Entries, null, new GuidedOptions { Rules = RootRules.From(p.S), Name = a.Get("--name") });
+            Console.WriteLine(GuidedCleanup.Format(flow));
+            Console.WriteLine("Read only: nothing was written.");
+            return 0;
+        }
+
+        static void FillPlanCores(BlueprintIndex idx)
+        {
+            foreach (var e in idx.Entries)
+            {
+                if (e == null || e.Error != null || e.CoreIdsV == CoreGrids.Version || string.IsNullOrEmpty(e.Path)) continue;
+                var read = BlueprintIndex.Parse(e.Path);
+                if (read.Error != null) continue;
+                e.CoreGridIds = read.CoreGridIds; e.LooseGridIds = read.LooseGridIds; e.MainGridId = read.MainGridId; e.CoreBlocks = read.CoreBlocks; e.CoreIdsV = read.CoreIdsV;
+            }
         }
 
         static bool PlanMatch(RootFamily f, string q)

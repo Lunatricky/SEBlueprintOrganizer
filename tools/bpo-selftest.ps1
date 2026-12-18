@@ -974,6 +974,10 @@ $r = Run @('family', 'plan', '--name', 'Carry', '--no-refresh')
 Check "v18 family plan: a grid held by a connector is a docked grid, not the same build" ($r.Code -eq 0 -and $r.Out -match 'carries the same docked grid' -and $r.Out -notmatch 'shares a grid ID') $r.Out
 $r = Run @('family', 'plan', '--name', 'Rotor', '--no-refresh')
 Check "v18 family plan: a rotor TopBlockId joins the subgrid, so a shared one is the same build" ($r.Code -eq 0 -and $r.Out -match 'shares a grid ID with Rotor') $r.Out
+$r = Run @('family', 'plan', '--guided', '--name', 'Beluga', '--no-refresh')
+Check "v18 guided: Beluga is one round-1 family, three rows, and SHS Beluga is the one safe copy for the 30-day bin" ($r.Code -eq 0 -and $r.Out -match '1 round-1 family' -and $r.Out -match '1 safe possible duplicate' -and $r.Out -match 'Beluga 3' -and $r.Out -match '1 safe copy for the 30-day bin' -and $r.Out -match '\[x\]\s+Fam18/MOC - Beluga_1' -and $r.Out -match 'keeper \(newest\)' -and $r.Out -match '\[x\]\s+Fam18/TORCH Beluga' -and $r.Out -match 'most complete, 2 subgrids vs 0 in newest' -and $r.Out -match '\[safe\]\s+Fam18/SHS Beluga' -and $r.Out -match 'Read only: nothing was written' -and -not (Test-Path -LiteralPath "$f18\TORCH Beluga\bpo-notes.json")) $r.Out
+$r = Run @('family', 'plan', '--guided', '--name', 'Missile', '--no-refresh')
+Check "v18 guided: Missile 1 to 3 is a numbered series, so nothing is a safe copy for the bin" ($r.Code -eq 0 -and $r.Out -match '0 safe copies for the 30-day bin' -and $r.Out -match 'left for you to check \(numbered series\)' -and $r.Out -match '\[check\]\s+Fam18/Missile [123]' -and $r.Out -notmatch '\[safe\]' -and $r.Out -match 'Read only: nothing was written') $r.Out
 $notes18 = @(Get-ChildItem -LiteralPath $f18 -Recurse -Filter bpo-notes.json -ErrorAction SilentlyContinue)
 Check "v18 family plan wrote no notes files" ($notes18.Count -eq 0) ($notes18.FullName -join ', ')
 if ([IO.Directory]::Exists($f18)) { [IO.Directory]::Delete($f18, $true) }
