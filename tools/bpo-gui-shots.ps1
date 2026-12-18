@@ -1756,6 +1756,73 @@ Shot $sd18 '151-suggested-family-actions'
 $sd18.Close(); $sd18.Dispose(); Pump 200
 Remove-Item $v18 -Recurse -Force -ErrorAction SilentlyContinue
 
+# ---- v18: Guided cleanup. Inspect only: never press Start, Continue, or Kill. ----
+$gdT = $exe.GetType('SEBlueprintOrganizer.GuidedCleanupDialog')
+$bpG = $core.GetType('SEBlueprintOrganizer.Core.BpEntry')
+$synG = [Activator]::CreateInstance($glist.MakeGenericType($bpG))
+function AddGuided($name, $ticks, $blocks, $ids, $family) {
+  $e = [Activator]::CreateInstance($bpG)
+  $e.Name = $name; $e.RelPath = 'Ships/' + $name; $e.Path = "$env:TEMP\bpo-shot-guided\$name"
+  $e.GridSize = 'Large'; $e.Blocks = [int]$blocks; $e.Grids = 1; $e.SbcTicks = [long]$ticks
+  if ($ids) { $e.CoreGridIds = $ids }
+  if ($family) { $e.UserFamily = $family }
+  $synG.Add($e.psobject.BaseObject)
+}
+AddGuided 'Pike' 5 500 '77' $null
+AddGuided 'Pike_2' 4 500 '77' $null
+AddGuided 'Exploration Skiff' 6 500 '77' $null
+AddGuided 'Missile 1' 1 500 $null $null
+AddGuided 'Missile 2' 2 500 $null $null
+AddGuided 'Missile 3' 3 500 $null $null
+AddGuided 'Oddball' 7 500 $null $null
+AddGuided 'Wing ship' 8 500 $null 'SHS Oddball'
+AddGuided 'Beluga' 10 500 $null $null
+AddGuided 'Beluga_2' 11 500 $null $null
+AddGuided 'Beluga_3' 12 500 $null $null
+AddGuided 'GAU' 4 500 $null $null
+AddGuided 'GAU_2' 3 500 $null $null
+AddGuided 'GAU Turret' 2 500 $null $null
+AddGuided 'GAU Turret_2' 1 500 $null $null
+$gd = [Activator]::CreateInstance($gdT, [object[]]@(,$synG)); (NA $gd) | Out-Null; $gd.Show($f); Pump 800
+$gg = (FieldRaw $gd '_g').psobject.BaseObject
+$gHead = @($gd.Controls | ? { $_ -is [System.Windows.Forms.FlowLayoutPanel] -and $_.Dock -eq 'Top' })[0]
+V18Check ('Guided cleanup: sizable, maximize, no minimize (' + $gd.MinimumSize + ')') ($gd.FormBorderStyle -eq 'Sizable' -and $gd.MaximizeBox -and -not $gd.MinimizeBox -and -not $gd.MinimumSize.IsEmpty)
+V18Check ('the head keeps a ' + $gHead.Padding.Bottom + ' px gap over the table') ($gHead -ne $null -and $gHead.Padding.Bottom -ge 12 -and $gg.Top -ge $gHead.Bottom)
+V18Check 'notes wrap and the row grows to fit' ($gg.Columns['note'].DefaultCellStyle.WrapMode -eq 'True' -and $gg.AutoSizeRowsMode -eq 'DisplayedCellsExceptHeaders')
+V18Check 'the select column is named sel and headed Select' ($gg.Columns['sel'].HeaderText -eq 'Select')
+$guidedBtn = @(AllCtl17 $f | ? { $_.AccessibleName -eq 'Guided cleanup' })
+V18Check 'the main window has a Guided cleanup button, and it is not pressed' ($guidedBtn.Count -eq 1 -and $guidedBtn[0].Text -like 'Guided cleanup*')
+Shot $gd '152-guided-cleanup'
+$h0g = $gg.Height; $w0g = $gg.Width
+MaxOff17 $gd; $gd.WindowState = 'Maximized'; Pump 700
+V18Check ('Guided cleanup: maximized, the table follows (' + $w0g + 'x' + $h0g + ' -> ' + $gg.Width + 'x' + $gg.Height + ')') ($gd.WindowState -eq 'Maximized' -and $gg.Height -gt $h0g -and $gg.Width -gt $w0g)
+$gd.WindowState = 'Normal'; Pump 400
+Call $gd 'ShowStep' @(2); Pump 400
+$seriesOff = $false; $newestOn = $false
+foreach ($r in $gg.Rows) {
+  $n = [string]$r.Cells['note'].Value; $on = [bool]$r.Cells['sel'].Value
+  if ($n -match 'check before you select it' -and -not $on) { $seriesOff = $true }
+  if ($n -match 'newest' -and $on) { $newestOn = $true }
+}
+V18Check 'families round 1: a numbered series starts unselected and a newest row starts selected' ($seriesOff -and $newestOn -and $gg.Rows.Count -gt 0)
+$gm = $gg.ContextMenuStrip
+$gtxt = @($gm.Items | % { $_.Text })
+V18Check ('families round 1 right-click, not pressed: ' + ($gtxt -join ' | ')) (@($gtxt | ? { $_ -like 'Make separate family*' }).Count -ge 1 -and @($gtxt | ? { $_ -like 'Move to family*' }).Count -ge 1 -and @($gtxt | ? { $_ -eq 'Rename family' }).Count -eq 1)
+$gtick = (@($gd.Text) + @($gtxt) + @($gg.Columns | % { $_.HeaderText })) | ? { $_ -match '(?i)\btick' }
+V18Check 'the guided window never says tick' (@($gtick).Count -eq 0)
+Shot $gd '153-guided-families'
+Call $gd 'ShowStep' @(4); Pump 400
+$leave = $false
+foreach ($r in $gg.Rows) {
+  $cell = $r.Cells['family']
+  if ($cell -is [System.Windows.Forms.DataGridViewComboBoxCell] -and $cell.Items.Count -gt 0 -and [string]$cell.Items[$cell.Items.Count - 1] -eq 'Leave it alone') { $leave = $true }
+}
+V18Check 'families round 2: the family column is open and Leave it alone is last' ($gg.Columns['family'].Visible -and $leave)
+Shot $gd '154-guided-families-round-2'
+$wheelOn = [bool]$DL.GetMethod('HasCappedWheel').Invoke($null, @($gg))
+V18Check 'the guided grid has the capped mouse wheel' $wheelOn
+$gd.Close(); $gd.Dispose(); Pump 200
+
 Remove-Item $f17 -Recurse -Force -ErrorAction SilentlyContinue
 Call $f 'RefreshIndex' @(); Pump 4000
 Call $f 'ShowTab' @('lib'); Pump 500

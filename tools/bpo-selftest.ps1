@@ -693,6 +693,7 @@ Check "v12 dialogs: dialog-audit passes (every dialog has Cancel, Esc/✕ = Canc
 Check "v12c head rows: buttons in a head row share Top and Height, the search box and filter labels are centred (Duplicates, History, Projections)" ($r.Code -eq 0 -and $r.Out -match '9 head rows checked, 0 break the head-row rule') $r.Out
 Check "v18 duplicates: dialog-audit names Kill all older copies in this family" ($r.Code -eq 0 -and $r.Out -match 'v18 suggestions and duplicates: 0 problems') $r.Out
 Check "v18 suggestions: the menu offers Make separate family, Move to family and Rename family" ($r.Code -eq 0 -and $r.Out -match 'v18 suggestion menu: Make separate family, Move to family, Rename family') $r.Out
+Check "v18 guided cleanup: QuietForm, resizable, capped wheel, wrapped notes, select never tick" ($r.Code -eq 0 -and $r.Out -match 'guided cleanup: 0 problems') $r.Out
 Check "v12 dialogs: 'Clean up first?' has Cancel next to Clean up first and Continue anyway" ($r.Out -match 'Clean up first\? \(CleanupAdviceDialog\).*\r?\n\s+buttons:.*Cancel') $r.Out
 }
 $srcDir = Join-Path $PSScriptRoot '..\src\SEBlueprintOrganizer'
@@ -803,6 +804,9 @@ $fpG = Get-Content (Join-Path $PSScriptRoot '..\src\SEBlueprintOrganizer.Core\Or
 Check "v17 G: Create selected declines only what the user deselected (changed from the suggested state), never what started unselected" ($ofG -match 'FamilyProposals\.DeclinedEntries\(shown\)' -and $fpG -match 'p\.StartSelected && m\.StartSelected && !\(p\.Selected && m\.Selected\)') ''
 $ofF = Get-Content (Join-Path $PSScriptRoot '..\src\SEBlueprintOrganizer\Organizer\OrganizerForm.cs') -Raw
 Check "v17 Suggested families opens on its own once after the first scan, never in test runs" ($ofF -match '!S\.FamilySuggestShown && st\.Total > 0 && !Program\.NoActivate && Environment\.GetEnvironmentVariable\("BPO_NO_PROMPT"\) != "1"') ''
+Check "v18 Guided cleanup opens on its own once after the first scan, never in test runs" ($ofF -match 'GuidedCleanup\.OpenOnFirstRun\(S\.Guided\) && st\.Total > 0 && !Program\.NoActivate && Environment\.GetEnvironmentVariable\("BPO_NO_PROMPT"\) != "1"') ''
+$shotF = Get-Content (Join-Path $PSScriptRoot 'bpo-gui-shots.ps1') -Raw
+Check "v18 Guided cleanup shots are listed for a later GUI pass" ($shotF -match '152-guided-cleanup' -and $shotF -match '153-guided-families' -and $shotF -match '154-guided-families-round-2') ''
 
 # ---- v12e: manual families (merge / unmerge) and Possible family suggestions ----
 $fmNotes = "$local\Ships\Bushy v2test\bpo-notes.json"

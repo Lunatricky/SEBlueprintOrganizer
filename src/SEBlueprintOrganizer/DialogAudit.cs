@@ -184,6 +184,29 @@ namespace SEBlueprintOrganizer
             };
         }
 
+        /// <summary>v18 W: a small library for the Guided cleanup audits (never shown, nothing written).</summary>
+        internal static List<BpEntry> SampleGuided()
+        {
+            Func<string, long, int, BpEntry> bp = (n, t, blocks) => new BpEntry
+            {
+                Name = n, RelPath = "Ships/" + n, Path = Path.Combine(Path.GetTempPath(), "bpo-audit-guided", n),
+                SbcTicks = t, Grids = 1, Blocks = blocks, GridSize = "Large",
+            };
+            var wing = bp("Wing ship", 8, 500); wing.UserFamily = "SHS Oddball";
+            var pike = bp("Pike", 5, 500); pike.CoreGridIds = "77";
+            var pike2 = bp("Pike_2", 4, 500); pike2.CoreGridIds = "77";
+            var skiff = bp("Exploration Skiff", 6, 500); skiff.CoreGridIds = "77";
+            return new List<BpEntry>
+            {
+                bp("GAU", 4, 500), bp("GAU_2", 3, 500), bp("GAU Turret", 2, 500), bp("GAU Turret_2", 1, 500),
+                pike, pike2, skiff,
+                bp("Missile 1", 1, 500), bp("Missile 2", 2, 500), bp("Missile 3", 3, 500),
+                bp("Oddball", 7, 500), wing,
+                bp("Beluga", 10, 500), bp("Beluga_2", 11, 500), bp("Beluga_3", 12, 500), bp("Carminho Beluga", 13, 500),
+                bp("Calypso", 20, 400), bp("Calypso_1", 19, 400), bp("Calypso_2", 18, 900),
+            };
+        }
+
         static List<KeyValuePair<string, Func<Form>>> ComboDialogs()
         {
             var names = new List<string> { "Warthog", "Warthog II" };
@@ -402,6 +425,7 @@ namespace SEBlueprintOrganizer
                     new KeyValuePair<string, Func<Form>>("Add to family dialog", () => OrganizerForm.MergeDialog("Add to family", "x", new List<string> { "Warthog" }, "Warthog", "Add to family")),
                     new KeyValuePair<string, Func<Form>>("Suggested families dialog", () => new SuggestedFamiliesDialog(SampleProposals())),
                     new KeyValuePair<string, Func<Form>>("Family rules dialog", () => new FamilyRulesDialog(new List<BpEntry>(), new List<string>(), FamilyRules.Defaults())),
+                    new KeyValuePair<string, Func<Form>>("Guided cleanup dialog", () => new GuidedCleanupDialog(SampleGuided())),
                 };
                 foreach (var kv in dialogs)
                 {
@@ -663,8 +687,129 @@ namespace SEBlueprintOrganizer
             add("Find blueprints for all Workshop scripts (FindAllDialog)", () => new FindAllDialog(form(), new BulkFindResult()));
             add("Results (ResultsDialog, display only)", () => new ResultsDialog(new List<GridUpdateResult>()), false, true);
             add("Static test summary (StaticSummaryDialog, display only)", () => new StaticSummaryDialog(new List<StaticReport>()), false, true);
+            add("Guided cleanup (GuidedCleanupDialog)", () => new GuidedCleanupDialog(SampleGuided()));   // v18 W
             return list;
         }
+
+        /// <summary>v18 W: Guided cleanup follows the dialog rules. Nothing is shown and nothing is written.</summary>
+        static int GuidedCleanupAudit(OrganizerForm f)
+        {
+            var bad = 0;
+            Action<string> fail = m => { bad++; Console.WriteLine("FAIL  guided " + m); };
+            try
+            {
+                var button = Descendants(f).OfType<Button>().FirstOrDefault(b => b.AccessibleName == "Guided cleanup");
+                if (button == null) fail("the main window has no Guided cleanup button");
+                else if ((button.Text ?? "").IndexOf("tick", StringComparison.OrdinalIgnoreCase) >= 0) fail("the Guided cleanup button says tick");
+                bool tools = false;
+                if (f.MainMenuStrip != null)
+                {
+                    foreach (ToolStripItem top in f.MainMenuStrip.Items)
+                    {
+                        var drop = top as ToolStripMenuItem;
+                        if (drop == null) continue;
+                        foreach (ToolStripItem item in drop.DropDownItems)
+                            if (item.Text != null && item.Text.IndexOf("Guided cleanup", StringComparison.Ordinal) >= 0) tools = true;
+                    }
+                }
+                if (!tools) fail("Tools has no Guided cleanup item");
+
+                using (var d = new GuidedCleanupDialog(SampleGuided()))
+                {
+                    if (!(d is QuietForm)) fail("does not derive from QuietForm");
+                    if (d.FormBorderStyle != FormBorderStyle.Sizable || !d.MaximizeBox || d.MinimizeBox) fail("not resizable with a maximize box and no minimize box");
+                    if (d.IsHandleCreated) fail("building it created the window");
+                    FlowLayoutPanel head = null;
+                    foreach (Control c in d.Controls)
+                    {
+                        var panel = c as FlowLayoutPanel;
+                        if (panel != null && panel.Dock == DockStyle.Top) head = panel;
+                    }
+                    if (head == null || head.Padding.Bottom < UiLayout.ButtonGap) fail("the head gap is under " + UiLayout.ButtonGap + " px");
+                    var grid = Field(d, "_g") as DataGridView;
+                    if (grid == null) fail("no grid");
+                    else
+                    {
+                        if (!DialogLayout.HasCappedWheel(grid)) fail("the grid has no capped mouse wheel");
+                        var note = grid.Columns.Cast<DataGridViewColumn>().FirstOrDefault(c => c.Name == "note");
+                        if (note == null || note.DefaultCellStyle.WrapMode != DataGridViewTriState.True) fail("notes do not wrap");
+                        if (grid.AutoSizeRowsMode != DataGridViewAutoSizeRowsMode.DisplayedCellsExceptHeaders) fail("a wrapped note does not grow the row");
+                        var sel = grid.Columns.Cast<DataGridViewColumn>().FirstOrDefault(c => c.Name == "sel");
+                        if (sel == null || sel.HeaderText != "Select") fail("the select column is missing");
+                        foreach (DataGridViewColumn c in grid.Columns)
+                            if (HasTick(c.Name) || HasTick(c.HeaderText)) fail("a column says tick (" + c.HeaderText + ")");
+                    }
+                    if (HasTick(d.Text)) fail("the title says tick");
+                    foreach (var b in Buttons(d)) if (HasTick(b.Text) || HasTick(b.AccessibleName)) fail("a button says tick (" + b.Text + ")");
+                    if (!Buttons(d).Any(b => b.Text == "Cancel")) fail("step 1 has no Cancel");
+                    if (!Buttons(d).Any(b => b.Text == "Start" || b.Text == "Resume")) fail("step 1 has no Start or Resume");
+                    var step1 = d.AcceptButton as Button;
+                    if (step1 != null && step1.Text == "Cancel") fail("step 1 uses Cancel as the default");
+                    var menu = grid == null ? null : grid.ContextMenuStrip;
+                    if (menu == null) fail("no right-click menu");
+                    else
+                    {
+                        var text = "";
+                        foreach (ToolStripItem it in menu.Items)
+                        {
+                            text += " | " + it.Text;
+                            if (HasTick(it.Text)) fail("a menu item says tick (" + it.Text + ")");
+                        }
+                        if (text.IndexOf("Make separate family", StringComparison.Ordinal) < 0) fail("the menu is missing Make separate family");
+                        if (text.IndexOf("Move to family", StringComparison.Ordinal) < 0) fail("the menu is missing Move to family");
+                        if (text.IndexOf("Rename family", StringComparison.Ordinal) < 0) fail("the menu is missing Rename family");
+                    }
+
+                    d.ShowStep(2);
+                    if (d.IsHandleCreated) fail("showing step 2 created the window");
+                    bool seriesOff = false, newestOn = false;
+                    if (grid != null)
+                    {
+                        foreach (DataGridViewRow row in grid.Rows)
+                        {
+                            var noteText = Convert.ToString(row.Cells["note"].Value ?? "");
+                            if (HasTick(noteText)) fail("a note says tick");
+                            var on = row.Cells["sel"].Value is bool && (bool)row.Cells["sel"].Value;
+                            if (noteText.IndexOf("check before you select it", StringComparison.OrdinalIgnoreCase) >= 0 && !on) seriesOff = true;
+                            if (noteText.IndexOf("newest", StringComparison.OrdinalIgnoreCase) >= 0 && on) newestOn = true;
+                        }
+                    }
+                    if (!seriesOff) fail("step 2 has no unselected numbered series");
+                    if (!newestOn) fail("step 2 has no selected newest row");
+
+                    d.ShowStep(4);
+                    if (d.IsHandleCreated) fail("showing step 4 created the window");
+                    if (grid == null || !grid.Columns.Contains("family") || !grid.Columns["family"].Visible) fail("step 4 hides the family column");
+                    bool leave = false;
+                    if (grid != null)
+                    {
+                        foreach (DataGridViewRow row in grid.Rows)
+                        {
+                            var cell = row.Cells["family"] as DataGridViewComboBoxCell;
+                            if (cell == null || cell.Items.Count == 0) continue;
+                            if (Convert.ToString(cell.Items[cell.Items.Count - 1]) == GuidedCleanup.LeaveAloneLabel) leave = true;
+                            else fail("a family list does not end with " + GuidedCleanup.LeaveAloneLabel);
+                        }
+                    }
+                    if (!leave) fail("step 4 has no family list");
+
+                    d.ShowStep(3);
+                    if (d.IsHandleCreated) fail("showing step 3 created the window");
+                    var killDefault = d.AcceptButton as Button;
+                    if (killDefault == null || killDefault.Text != "Cancel") fail("duplicates do not default to Cancel");
+                }
+            }
+            catch (Exception ex)
+            {
+                var inner = ex;
+                while (inner is System.Reflection.TargetInvocationException && inner.InnerException != null) inner = inner.InnerException;
+                fail(inner.GetType().Name + ": " + inner.Message);
+            }
+            Console.WriteLine("guided cleanup: " + bad + " problems");
+            return bad == 0 ? 0 : 1;
+        }
+
+        static bool HasTick(string text) { return text != null && text.IndexOf("tick", StringComparison.OrdinalIgnoreCase) >= 0; }
 
         /// <summary>v18 M: the Duplicates tab has Kill all older copies in this family, on the button and on the menu. Nothing is killed.</summary>
         static int V18SurfaceCheck(OrganizerForm f)
@@ -755,6 +900,10 @@ namespace SEBlueprintOrganizer
             try { v18Bad = V18SurfaceCheck(form()); }
             catch (Exception ex) { Console.WriteLine("FAIL  v18 surface could not be checked: " + ex.GetType().Name + ": " + ex.Message); v18Bad = 1; }
 
+            var guidedBad = 0;
+            try { guidedBad = GuidedCleanupAudit(form()); }
+            catch (Exception ex) { Console.WriteLine("FAIL  guided cleanup could not be checked: " + ex.GetType().Name + ": " + ex.Message); guidedBad = 1; }
+
             try { if (f != null) { f.Dispose(); } } catch { }
 
             int bad = 0;
@@ -767,7 +916,7 @@ namespace SEBlueprintOrganizer
                     + (ok ? "" : "\n        " + r.Problem));
             }
             Console.WriteLine(rows.Count + " dialogs checked, " + bad + " break the Cancel rule");
-            return bad == 0 && headBad == 0 && comboBad == 0 && v18Bad == 0 ? 0 : 1;
+            return bad == 0 && headBad == 0 && comboBad == 0 && v18Bad == 0 && guidedBad == 0 ? 0 : 1;
         }
     }
 }
