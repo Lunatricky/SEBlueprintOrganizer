@@ -301,6 +301,11 @@ namespace SEBlueprintOrganizer
 
             var top = new Panel { Dock = DockStyle.Top, Height = 46, BackColor = Theme.Side, Padding = new Padding(10, 8, 10, 6) };
             _tabs = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, BackColor = Theme.Side };
+            var guided = Theme.Button("Guided cleanup…");
+            guided.AccessibleName = "Guided cleanup";
+            guided.Margin = new Padding(0, 0, 18, 0);   // first on the left; the gap keeps it off the Library tab
+            guided.Click += (o, e) => ShowGuidedCleanup(false);
+            _tabs.Controls.Add(guided);
             foreach (var t in new[] { "lib|Library", "dup|Duplicates", "proj|Projections", "hist|History", "work|Publish" })
             {
                 var parts = t.Split('|');
@@ -311,11 +316,6 @@ namespace SEBlueprintOrganizer
                 _tabButtons[key] = b;
                 _tabs.Controls.Add(b);
             }
-            var guided = Theme.Button("Guided cleanup…");
-            guided.AccessibleName = "Guided cleanup";
-            guided.Margin = new Padding(18, 0, 0, 0);
-            guided.Click += (o, e) => ShowGuidedCleanup(false);
-            _tabs.Controls.Add(guided);
             top.Controls.Add(_tabs);
 
             var ss = new StatusStrip { BackColor = Theme.Side, ForeColor = Theme.Dim, Renderer = new ToolStripProfessionalRenderer(new DarkColors()), SizingGrip = false };

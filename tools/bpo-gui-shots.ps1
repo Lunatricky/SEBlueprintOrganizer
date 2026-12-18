@@ -1817,7 +1817,13 @@ V18Check ('the head keeps a ' + $gHead.Padding.Bottom + ' px gap over the table'
 V18Check 'notes wrap and the row grows to fit' ($gg.Columns['note'].DefaultCellStyle.WrapMode -eq 'True' -and $gg.AutoSizeRowsMode -eq 'DisplayedCellsExceptHeaders')
 V18Check 'the select column is named sel and headed Select' ($gg.Columns['sel'].HeaderText -eq 'Select')
 $guidedBtn = @(AllCtl17 $f | ? { $_.AccessibleName -eq 'Guided cleanup' })
-V18Check 'the main window has a Guided cleanup button, and it is not pressed' ($guidedBtn.Count -eq 1 -and $guidedBtn[0].Text -like 'Guided cleanup*')
+$libTab = (Get $f '_tabButtons')['lib']
+$guidedFirst = $false
+if ($guidedBtn.Count -eq 1 -and $libTab -ne $null -and $guidedBtn[0].Parent -eq $libTab.Parent) {
+  $bar = $guidedBtn[0].Parent
+  $guidedFirst = $bar.Controls.GetChildIndex($guidedBtn[0].psobject.BaseObject) -eq 0 -and $bar.Controls.GetChildIndex($libTab) -eq 1 -and $guidedBtn[0].Left -lt $libTab.Left
+}
+V18Check 'Guided cleanup is the first button on the left, before Library, and it is not pressed' ($guidedBtn.Count -eq 1 -and $guidedBtn[0].Text -like 'Guided cleanup*' -and $guidedFirst)
 Shot $gd '152-guided-cleanup'
 Call $gd 'ShowStep' @(2); Pump 400
 $seriesOff = $false; $newestOn = $false

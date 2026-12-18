@@ -702,6 +702,24 @@ namespace SEBlueprintOrganizer
                 var button = Descendants(f).OfType<Button>().FirstOrDefault(b => b.AccessibleName == "Guided cleanup");
                 if (button == null) fail("the main window has no Guided cleanup button");
                 else if ((button.Text ?? "").IndexOf("tick", StringComparison.OrdinalIgnoreCase) >= 0) fail("the Guided cleanup button says tick");
+                else if (button.Parent == null || button.Parent.Controls.IndexOf(button) != 0) fail("Guided cleanup is not the first item on the left");
+                else
+                {
+                    var tabs = Field(f, "_tabButtons") as System.Collections.IDictionary;
+                    var library = tabs == null ? null : tabs["lib"] as Button;
+                    var duplicates = tabs == null ? null : tabs["dup"] as Button;
+                    var projections = tabs == null ? null : tabs["proj"] as Button;
+                    var history = tabs == null ? null : tabs["hist"] as Button;
+                    var publish = tabs == null ? null : tabs["work"] as Button;
+                    if (library == null || library.Parent != button.Parent || button.Parent.Controls.IndexOf(library) != 1 || library.Left < button.Right)
+                        fail("Library does not follow Guided cleanup");
+                    else if (duplicates == null || projections == null || history == null || publish == null
+                        || button.Parent.Controls.IndexOf(duplicates) != 2
+                        || button.Parent.Controls.IndexOf(projections) != 3
+                        || button.Parent.Controls.IndexOf(history) != 4
+                        || button.Parent.Controls.IndexOf(publish) != 5)
+                        fail("the tabs are not Library, Duplicates, Projections, History, Publish");
+                }
                 bool tools = false;
                 if (f.MainMenuStrip != null)
                 {
