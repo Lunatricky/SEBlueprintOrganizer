@@ -56,7 +56,22 @@ function FindButtonStarts($root, $prefix) { foreach ($c in $root.Controls) { if 
 function FieldRaw($o, $n) { , $o.psobject.BaseObject.GetType().GetField($n, $BF).GetValue($o.psobject.BaseObject) }
 function Shot($form, $name) { $b = New-Object System.Drawing.Bitmap $form.Width, $form.Height; $form.DrawToBitmap($b, (New-Object System.Drawing.Rectangle 0, 0, $form.Width, $form.Height)); $b.Save((Join-Path $Out "$name.png")); "shot $name" }
 function Get($o, $n) { $o.GetType().GetField($n, $BF).GetValue($o) }
-function Call($o, $n, $a) { $arr = New-Object 'object[]' $a.Count; for ($i = 0; $i -lt $a.Count; $i++) { $x = $a[$i]; if ($x -is [psobject]) { $x = $x.psobject.BaseObject }; $arr[$i] = $x }; $o.GetType().GetMethod($n, $BF).Invoke($o, $arr) }
+function Call($o, $n, $a) {
+  # Pick the overload by argument count. GetMethod(name) throws "Ambiguous match found" once a second overload exists (DeleteBlueprints(list, note)).
+  $o = $o.psobject.BaseObject
+  $arr = New-Object 'object[]' $a.Count
+  for ($i = 0; $i -lt $a.Count; $i++) { $x = $a[$i]; if ($x -is [psobject]) { $x = $x.psobject.BaseObject }; $arr[$i] = $x }
+  $exact = $null; $fallback = $null
+  foreach ($cand in $o.GetType().GetMethods($BF)) {
+    if ($cand.Name -ne $n -or $cand.IsGenericMethodDefinition) { continue }
+    if (@($cand.GetParameters()).Count -ne $arr.Length) { continue }
+    if ($cand.DeclaringType -eq $o.GetType()) { $exact = $cand; break }
+    if ($fallback -eq $null) { $fallback = $cand }
+  }
+  $m = if ($exact -ne $null) { $exact } else { $fallback }
+  if ($m -eq $null) { throw "Call: no $n with $($arr.Length) argument(s) on $($o.GetType().FullName)" }
+  return $m.Invoke($o, $arr)
+}
 # nothing here may take the focus from the user: windows are shown without activation and sit far off-screen; captures use DrawToBitmap
 $f.StartPosition = 'Manual'; $f.Location = New-Object System.Drawing.Point -20000, 100; $f.ShowInTaskbar = $false
 $f.Show(); Pump 4000
@@ -851,9 +866,20 @@ V11Check 'C1: Space again clears them' ((FieldRaw $f '_dupTicked').Count -eq 0)
 $handled = CtrlA $dg; Pump 400
 V11Check 'C1: Ctrl+A highlights every row' ($handled -and $dg.SelectedRows.Count -eq $dg.Rows.Count)
 $hiAll = Call $f 'DupHighlighted' @($true)
-$selectable = 0; foreach ($fm in $fams) { foreach ($r in $fm.Rows) { if ($r.CanSelect) { $selectable++ } } }; $selSet = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase); foreach ($fm in $fams) { foreach ($r in $fm.Rows) { if ($r.CanSelect) { $selSet.Add($r.E.Path) | Out-Null } } }; foreach ($pp in $core.GetType('SEBlueprintOrganizer.Core.PossibleCopies').GetMethod('AllSelectable').Invoke($null, @(, (FieldRaw $f '_possible')))) { $selSet.Add($pp) | Out-Null }; $selectable = $selSet.Count   # a blueprint can be a duplicate row and a possible copy: counted once   # v13: plus the selectable Possible copies rows
-Write-Host ("  highlighted " + $hiAll.Count + ", selectable " + $selectable + ", possible groups " + @(FieldRaw $f '_possible').Count)
-V11Check 'C1: Ctrl+A then stands for every duplicate, older version and selectable possible copy, never a baseline' ($hiAll.Count -eq $selectable)
+$selSet = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+foreach ($fm in $fams) { foreach ($r in $fm.Rows) { if ($r.CanSelect) { [void]$selSet.Add([string]$r.E.Path) } } }
+foreach ($pp in $core.GetType('SEBlueprintOrganizer.Core.PossibleCopies').GetMethod('AllSelectable').Invoke($null, @(, (FieldRaw $f '_possible')))) { [void]$selSet.Add([string]$pp) }   # v13: selectable Possible copies rows, counted once
+$rootN = 0
+$roots = FieldRaw $f '_rootDups'
+if ($roots -ne $null) { foreach ($g in $roots) { if ($g -eq $null -or $g.Older -eq $null) { continue }; foreach ($r in $g.Older) { if ($r -ne $null -and $r.E -ne $null -and $r.E.Path) { if ($selSet.Add([string]$r.E.Path)) { $rootN++ } } } } }   # v18: Ctrl+A highlights these possible-duplicate rows too
+$hiSet = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+foreach ($p in $hiAll) { if ($p) { [void]$hiSet.Add([string]$p) } }
+$extra = 0; foreach ($p in $hiSet) { if (-not $selSet.Contains($p)) { $extra++ } }
+$missing = 0; foreach ($p in $selSet) { if (-not $hiSet.Contains($p)) { $missing++ } }
+$baseHit = $false
+foreach ($fm in $fams) { foreach ($r in $fm.Rows) { if ($r.Kind.ToString() -eq 'Baseline' -and -not $r.CanSelect -and $hiSet.Contains([string]$r.E.Path) -and -not $selSet.Contains([string]$r.E.Path)) { $baseHit = $true } } }
+Write-Host ("  highlighted " + $hiSet.Count + ", selectable " + $selSet.Count + ", possible groups " + @(FieldRaw $f '_possible').Count + ", new possible-duplicate paths " + $rootN)
+V11Check 'C1: Ctrl+A then stands for every duplicate, older version, selectable possible copy and possible duplicate, never a baseline' ($extra -eq 0 -and $missing -eq 0 -and -not $baseHit)
 $dg.ClearSelection(); $dg.CurrentCell = $dg.Rows[$sel3[0]].Cells['name']; Pump 200
 # a click on a check box still toggles that one row only
 GridClick $dg $tc $sel3[1] 10; Pump 300
@@ -1793,10 +1819,6 @@ V18Check 'the select column is named sel and headed Select' ($gg.Columns['sel'].
 $guidedBtn = @(AllCtl17 $f | ? { $_.AccessibleName -eq 'Guided cleanup' })
 V18Check 'the main window has a Guided cleanup button, and it is not pressed' ($guidedBtn.Count -eq 1 -and $guidedBtn[0].Text -like 'Guided cleanup*')
 Shot $gd '152-guided-cleanup'
-$h0g = $gg.Height; $w0g = $gg.Width
-MaxOff17 $gd; $gd.WindowState = 'Maximized'; Pump 700
-V18Check ('Guided cleanup: maximized, the table follows (' + $w0g + 'x' + $h0g + ' -> ' + $gg.Width + 'x' + $gg.Height + ')') ($gd.WindowState -eq 'Maximized' -and $gg.Height -gt $h0g -and $gg.Width -gt $w0g)
-$gd.WindowState = 'Normal'; Pump 400
 Call $gd 'ShowStep' @(2); Pump 400
 $seriesOff = $false; $newestOn = $false
 foreach ($r in $gg.Rows) {
@@ -1811,6 +1833,11 @@ V18Check ('families round 1 right-click, not pressed: ' + ($gtxt -join ' | ')) (
 $gtick = (@($gd.Text) + @($gtxt) + @($gg.Columns | % { $_.HeaderText })) | ? { $_ -match '(?i)\btick' }
 V18Check 'the guided window never says tick' (@($gtick).Count -eq 0)
 Shot $gd '153-guided-families'
+# Step 1 hides the table, so its size stays put when the window is maximized. Step 2 shows it.
+$h0g = $gg.Height; $w0g = $gg.Width
+MaxOff17 $gd; $gd.WindowState = 'Maximized'; Pump 700
+V18Check ('Guided cleanup: maximized, the table follows (' + $w0g + 'x' + $h0g + ' -> ' + $gg.Width + 'x' + $gg.Height + ')') ($gg.Visible -and $gd.WindowState -eq 'Maximized' -and $gg.Height -gt $h0g -and $gg.Width -gt $w0g)
+$gd.WindowState = 'Normal'; Pump 400
 Call $gd 'ShowStep' @(4); Pump 400
 $leave = $false
 foreach ($r in $gg.Rows) {
