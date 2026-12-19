@@ -202,7 +202,7 @@ namespace SEBlueprintOrganizer
             _go.Click += (o, e) => OnGo();
             _skip = Theme.Button("Skip step"); _skip.AccessibleName = "Skip step";
             _skip.Click += (o, e) => OnSkip();
-            _stop = Theme.Button("Save & stop"); _stop.AccessibleName = "Save & stop";
+            _stop = Theme.Button("Save && stop"); _stop.AccessibleName = "Save & stop";
             _stop.Click += (o, e) => OnStop();
             bottom.Controls.Add(_cancel);
             bottom.Controls.Add(_go);
@@ -478,7 +478,7 @@ namespace SEBlueprintOrganizer
                     }
                 }
             }
-            _sum.Text = Plural.N(shown, "row") + ", " + Plural.N(selected, "selected");
+            _sum.Text = Plural.N(shown, "row") + ", " + Plural.N(selected, "selected", "selected");
             _filling = false;
         }
 

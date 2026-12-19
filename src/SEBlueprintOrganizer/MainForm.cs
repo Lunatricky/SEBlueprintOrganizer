@@ -86,7 +86,7 @@ namespace SEBlueprintOrganizer
             bar.Controls.Add(_watch);
             bar.Controls.Add(Theme.Label("MDK deploys → auto push to tagged " + S.TestPrefix + "<code>-* blueprints (while this window is open)", Theme.Dim));
             bar.Controls.Add(Theme.Label("World save → auto check (next stage)", Theme.Dim));
-            var bpBtn = Theme.Button("Blueprints & families…"); bpBtn.Margin = new Padding(0, 0, 14, 0);
+            var bpBtn = Theme.Button("Blueprints && families…"); bpBtn.AccessibleName = "Blueprints & families…"; bpBtn.Margin = new Padding(0, 0, 14, 0);
             bpBtn.Click += (o, e) => OpenFamilies();
             bar.Controls.Add(bpBtn);
             _missingLink = new LinkLabel { AutoSize = true, Visible = false, LinkColor = Theme.Warn, ActiveLinkColor = Theme.Txt, Margin = new Padding(0, 6, 14, 0) };
