@@ -180,7 +180,7 @@ namespace SEBlueprintOrganizer
                 var p = S.Find(it.Code);
                 if (p != null) m.Items.Add(Item("Open project folder", () => OpenFolder(p.Folder)));
                 m.Items.Add(new ToolStripSeparator());
-                m.Items.Add(Item("Remove from list…", () => { HighlightScript(it.Code); CloseProject(); }));
+                m.Items.Add(Item(RemoveMenuText(it), () => CloseProject()));
             }
             else if (it.Ws != null)
             {
@@ -188,9 +188,16 @@ namespace SEBlueprintOrganizer
                 m.Items.Add(Item("Open workshop folder", () => OpenFolder(it.Ws.Folder)));
                 m.Items.Add(Item("Open the Steam Workshop page", () => { try { System.Diagnostics.Process.Start("https://steamcommunity.com/sharedfiles/filedetails/?id=" + it.Ws.Id); } catch { } }));
                 m.Items.Add(new ToolStripSeparator());
-                m.Items.Add(Item("Remove from list…", () => { HighlightWorkshop(it.Ws.Id); CloseProject(); }));
+                m.Items.Add(Item(RemoveMenuText(it), () => CloseProject()));
             }
             m.Show(_scripts, at);
+        }
+
+        /// <summary>"Remove from list…" for one row; "Remove N selected from list…" when the right-clicked row is part of a multi-selection.</summary>
+        string RemoveMenuText(SideItem it)
+        {
+            var picked = SelectedScripts();
+            return picked.Count > 1 && picked.Contains(it) ? "Remove " + picked.Count + " selected from list…" : "Remove from list…";
         }
 
         /// <summary>The list-level Workshop button: rescans the Steam workshop folders.</summary>

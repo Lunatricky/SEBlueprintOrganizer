@@ -47,6 +47,11 @@ namespace SEBlueprintOrganizer
         readonly Dictionary<string, Button> _tabButtons = new Dictionary<string, Button>();
         string _tab = "lib";
         SearchBox _searchBox;
+        /// <summary>Folder search above the folder tree: filters the tree by folder name.</summary>
+        SearchBox _folderSearch;
+        string _folderQuery = "";
+        Button _btnRescanLibrary;
+        Panel _libSearchRow;
         ToolStripStatusLabel _status, _statusRight;
         ToolStripButton _abortBtn;
         /// <summary>v12: the stop request of the batch that is running (delete, clear nested projections), null when none.</summary>
@@ -199,6 +204,7 @@ namespace SEBlueprintOrganizer
         void LoadDone(IndexStats st)
         {
             _loadTimer.Stop();
+            RescanLibraryDone();
             Reload();
             var msg = "Library indexed: " + st;
             SetStatus(msg);
@@ -222,6 +228,7 @@ namespace SEBlueprintOrganizer
         void LoadFailed(Exception ex)
         {
             _loadTimer.Stop();
+            RescanLibraryDone();
             Log.Error("Library load failed: " + ex);
             SetStatus("Could not load the library: " + ex.Message);
             ShowBanner("Could not load the library from " + P.BlueprintsDir + ": " + ex.Message, Theme.Bad, 0, true);
@@ -501,13 +508,14 @@ namespace SEBlueprintOrganizer
             var folderHint = new Label { Text = "Click a folder to list it (clears the script filter).", Dock = DockStyle.Top, Height = 34, ForeColor = Theme.Dim, Font = new Font("Segoe UI", 8f) };
             _folders = new TreeView { Dock = DockStyle.Fill, BackColor = Theme.Side, ForeColor = Theme.Txt, BorderStyle = BorderStyle.None, HideSelection = false, FullRowSelect = true, ShowLines = false, ItemHeight = 22 };
             _folders.AccessibleName = "Blueprint folders";
-            // v10: the blueprint search sits right above the folder tree, under the explanation text
-            _searchBox = new SearchBox("Search name, family, tag, code, folder", "Search blueprints") { Dock = DockStyle.Fill };
-            var searchTimer = new Timer { Interval = 250 };
-            searchTimer.Tick += (o, e) => { searchTimer.Stop(); _search = _searchBox.Text.Trim(); if (_tab != "lib") ShowTab("lib"); RebuildGrid(); };
-            _searchBox.TextChanged += (o, e) => { searchTimer.Stop(); searchTimer.Start(); };
+            // the folder search sits right above the folder tree, under the explanation text; the blueprint search is above the blueprint list
+            _folderSearch = new SearchBox("Search folders", "Search blueprint folders") { Dock = DockStyle.Fill };
+            var folderTimer = new Timer { Interval = 200 };
+            folderTimer.Tick += (o, e) => { folderTimer.Stop(); _folderQuery = _folderSearch.Text.Trim(); RebuildFolders(); };
+            _folderSearch.TextChanged += (o, e) => { folderTimer.Stop(); folderTimer.Start(); };
+            new ToolTip().SetToolTip(_folderSearch, "Show only folders whose name contains this text (and the folders above them).");
             var searchHost = new Panel { Dock = DockStyle.Top, Height = 23 + 10, BackColor = Theme.Side, Padding = new Padding(0, 0, 0, 10) };
-            searchHost.Controls.Add(_searchBox);
+            searchHost.Controls.Add(_folderSearch);
             _folders.AfterSelect += (o, e) => { if (!_syncing) SelectFolderNode(e.Node); };
             // a click on the node that is already selected does not raise AfterSelect: still navigate (it may be hidden behind a script filter)
             _folders.NodeMouseClick += (o, e) => { if (!_syncing && e.Button == MouseButtons.Left && e.Node == _folders.SelectedNode && e.X >= e.Node.Bounds.Left) SelectFolderNode(e.Node); };
@@ -529,7 +537,7 @@ namespace SEBlueprintOrganizer
             _matchAny.CheckedChanged += (o, e) => { if (_matchAny.Checked) SetMatchAll(false); };
             _btnClearScripts.Click += (o, e) => ClearScripts();
             matchBar.Controls.AddRange(new Control[] { _matchAll, _matchAny, _btnClearScripts });
-            _scripts = new ListBox { Dock = DockStyle.Fill, BackColor = Theme.Side, ForeColor = Theme.Txt, BorderStyle = BorderStyle.None, DrawMode = DrawMode.OwnerDrawVariable, IntegralHeight = false };
+            _scripts = new ListBox { Dock = DockStyle.Fill, SelectionMode = SelectionMode.MultiExtended, BackColor = Theme.Side, ForeColor = Theme.Txt, BorderStyle = BorderStyle.None, DrawMode = DrawMode.OwnerDrawVariable, IntegralHeight = false };
             _scripts.AccessibleName = "Scripts";
             _scripts.MeasureItem += (o, e) => { e.ItemHeight = ((SideItem)_scripts.Items[e.Index]).Header ? 26 : 42; };
             _scripts.DrawItem += DrawSideItem;
@@ -544,12 +552,21 @@ namespace SEBlueprintOrganizer
                 if (i < 0) return;
                 var it = _scripts.Items[i] as SideItem;
                 if (it == null || it.Header) return;
-                _scripts.SelectedIndex = i;
+                // Ctrl / Shift keep the usual multi-selection; a plain click on a row that is already one of several selected keeps
+                // the selection until MouseUp, so a drag or a right-click can act on all of them
+                var mods = Control.ModifierKeys & (Keys.Control | Keys.Shift);
+                if (mods == Keys.None && !(_scripts.GetSelected(i) && _scripts.SelectedIndices.Count > 1)) _scripts.SelectedIndex = i;
                 if (e.Clicks == 1 && SideBoxHit(_scripts.GetItemRectangle(i)).Contains(e.Location)) boxDown = i;
             };
             _scripts.MouseUp += (o, e) =>
             {
                 var i = boxDown; boxDown = -1;
+                if (e.Button == MouseButtons.Left && i < 0 && (Control.ModifierKeys & (Keys.Control | Keys.Shift)) == Keys.None)
+                {
+                    // a plain click released on a row of a multi-selection (no drag) selects just that row
+                    var j = _scripts.IndexFromPoint(e.Location);
+                    if (j >= 0 && _scripts.SelectedIndices.Count > 1 && _scripts.GetSelected(j)) _scripts.SelectedIndex = j;
+                }
                 if (e.Button != MouseButtons.Left || i < 0 || i >= _scripts.Items.Count) return;
                 if (_scripts.IndexFromPoint(e.Location) != i || !SideBoxHit(_scripts.GetItemRectangle(i)).Contains(e.Location)) return;
                 var it = _scripts.Items[i] as SideItem;
@@ -568,7 +585,8 @@ namespace SEBlueprintOrganizer
                 if (i < 0) return;
                 var it = _scripts.Items[i] as SideItem;
                 if (it == null || it.Header) return;
-                _scripts.SelectedIndex = i;
+                // a right-click inside a multi-selection keeps it (Remove from list then acts on all of it)
+                if (!_scripts.GetSelected(i)) _scripts.SelectedIndex = i;
                 ScriptMenu(it, e.Location);
             };
             _scripts.MouseDoubleClick += (o, e) =>
@@ -579,27 +597,34 @@ namespace SEBlueprintOrganizer
             };
             _scripts.KeyDown += (o, e) =>
             {
+                if (ScriptListRemoval.IsSelectAllKey(_scripts.Focused, e.KeyCode == Keys.A, e.Control, e.Shift, e.Alt))
+                {
+                    SelectAllScripts();
+                    e.Handled = true;
+                    e.SuppressKeyPress = true;
+                    return;
+                }
                 if (e.KeyCode != Keys.Space) return;
                 var it = _scripts.SelectedItem as SideItem;
                 if (it != null && it.Code != null) { ToggleScript(it.Code); e.Handled = true; }
                 else if (it != null && it.Ws != null) { ToggleWorkshopScript(it.Ws.Id); e.Handled = true; }
             };
             _scripts.SelectedIndexChanged += (o, e) => { if (!_syncing) UpdateCloseEnabled(); };
-            var pbtns = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 40, Padding = new Padding(0, 6, 0, 0), WrapContents = false, BackColor = Theme.Side };
+            _pbtns = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 40, Padding = new Padding(0, 6, 0, 0), WrapContents = false, BackColor = Theme.Side };
             _btnAddProject = Theme.Button("Add project…");
             _btnCloseProject = Theme.Button("Remove from list");
             _btnAddProject.Margin = _btnCloseProject.Margin = new Padding(0, 0, 6, 0);
             _btnAddProject.AccessibleName = "Add project"; _btnCloseProject.AccessibleName = "Remove from list";
             var ptip = new ToolTip();
             ptip.SetToolTip(_btnAddProject, "Open an MDK project folder (the one with the .csproj). Saved in settings.json.");
-            ptip.SetToolTip(_btnCloseProject, "Remove the highlighted script (a project or a Workshop script) from this list. Nothing is deleted.");
+            ptip.SetToolTip(_btnCloseProject, "Remove the selected scripts (Ctrl-click or Shift-click to select several; projects or Workshop scripts) from this list. Nothing is deleted.");
             ptip.SetToolTip(_btnClearScripts, "Unselect every script and go back to browsing by folder.");
             ptip.SetToolTip(_matchAll, "Show only blueprints that carry every selected script.");
             ptip.SetToolTip(_matchAny, "Show blueprints that carry at least one selected script.");
             _btnAddProject.Click += (o, e) => AddProject();
             _btnCloseProject.Click += (o, e) => CloseProject();
-            pbtns.Controls.Add(_btnAddProject); pbtns.Controls.Add(_btnCloseProject);
-            var fbtns = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 74, Padding = new Padding(0, 2, 0, 0), WrapContents = false, FlowDirection = FlowDirection.TopDown, BackColor = Theme.Side };
+            _pbtns.Controls.Add(_btnAddProject); _pbtns.Controls.Add(_btnCloseProject);
+            _fbtns = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 74, Padding = new Padding(0, 2, 0, 0), WrapContents = false, FlowDirection = FlowDirection.TopDown, BackColor = Theme.Side };
             _btnFindGrids = Theme.Button("Find blueprints using it…");
             _btnFindGrids.Margin = new Padding(0, 0, 0, 4);
             _btnFindGrids.AccessibleName = "Find blueprints using the highlighted script";
@@ -610,7 +635,7 @@ namespace SEBlueprintOrganizer
             _btnFindAll.AccessibleName = "Find blueprints for all Workshop scripts";
             ptip.SetToolTip(_btnFindAll, "One pass over every blueprint and every subscribed Workshop script (cached fingerprints). The results open in one window grouped by script, exact and likely matches selected, to record the links or update the scripts. Suggests cleaning up copies and nested projections first when there are any.");
             _btnFindAll.Click += (o, e) => FindAllWorkshop();
-            fbtns.Controls.Add(_btnFindGrids); fbtns.Controls.Add(_btnFindAll);
+            _fbtns.Controls.Add(_btnFindGrids); _fbtns.Controls.Add(_btnFindAll);
             // list-level Workshop actions live here (under Add project), not in a script's right-click menu
             _wsButtons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 74, Padding = new Padding(0, 6, 0, 0), WrapContents = false, FlowDirection = FlowDirection.TopDown, BackColor = Theme.Side };
             _btnWsTitles = Theme.Button("Update titles from Workshop");
@@ -631,9 +656,11 @@ namespace SEBlueprintOrganizer
             right.Controls.Add(filters[0]);
             right.Controls.Add(scriptsLabel);
             right.Controls.Add(_scriptsHint);   // v11: the hint sits ABOVE the find / Workshop buttons (docked later = further down)
-            right.Controls.Add(fbtns);
+            right.Controls.Add(_fbtns);
             right.Controls.Add(_wsButtons);
-            right.Controls.Add(pbtns);   // v10: added last = docked outermost = the bottom of the panel, under Rescan Workshop folder
+            right.Controls.Add(_pbtns);   // v10: added last = docked outermost = the bottom of the panel, under Rescan Workshop folder
+            right.ClientSizeChanged += (o, e) => LayoutScriptButtons();
+            LayoutScriptButtons();
 
             var main = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg, Padding = new Padding(14, 10, 14, 6) };
             _libHead = new Panel { Dock = DockStyle.Top, Height = 92, BackColor = Theme.Bg };
@@ -658,6 +685,22 @@ namespace SEBlueprintOrganizer
             new ToolTip().SetToolTip(_b5Only, "bp.sbcB5 is the copy of bp.sbc that Space Engineers reads first for local blueprints. Shows only blueprints where it is missing (harmless: the game writes it the next time it loads the blueprint) or outdated, meaning older than bp.sbc (the game can then load the old content; delete it, with a snapshot first, and the game rebuilds it).");
             _b5Only.CheckedChanged += (o, e) => { _b5Filter = _b5Only.Checked; RebuildGrid(); };
             head.Controls.Add(_b5Only);
+
+            // blueprint search directly above the blueprint list, with the Rescan library button (same as File > Refresh library and F5)
+            _searchBox = new SearchBox("Search name, family, tag, code, folder", "Search blueprints") { Width = 320 };
+            var searchTimer = new Timer { Interval = 250 };
+            searchTimer.Tick += (o, e) => { searchTimer.Stop(); _search = _searchBox.Text.Trim(); if (_tab != "lib") ShowTab("lib"); RebuildGrid(); };
+            _searchBox.TextChanged += (o, e) => { searchTimer.Stop(); searchTimer.Start(); };
+            _btnRescanLibrary = Theme.Button("Rescan library");
+            _btnRescanLibrary.AccessibleName = "Rescan library";
+            var ltip = new ToolTip();
+            ltip.SetToolTip(_btnRescanLibrary, "Read the blueprint library again (same as File > Refresh library and F5). Progress shows in the banner and the status bar.");
+            _btnRescanLibrary.Click += (o, e) => RescanLibrary();
+            _libSearchRow = new Panel { BackColor = Theme.Bg, Height = 32 };
+            _libSearchRow.Controls.Add(_searchBox);
+            _libSearchRow.Controls.Add(_btnRescanLibrary);
+            head.Controls.Add(_libSearchRow);
+            head.SizeChanged += (o, e) => PlaceLibrarySearch();
 
             _grid = new DataGridView();
             Theme.StyleGrid(_grid);
@@ -745,8 +788,9 @@ namespace SEBlueprintOrganizer
 
         void UpdateCloseEnabled()
         {
-            var it = _scripts == null ? null : _scripts.SelectedItem as SideItem;
-            if (_btnCloseProject != null) _btnCloseProject.Enabled = it != null && ((it.Code != null && S.Find(it.Code) != null) || it.Ws != null);   // v10: a Workshop script too
+            var picked = SelectedScripts();
+            var it = picked.Count > 0 ? picked[0] : (_scripts == null ? null : _scripts.SelectedItem as SideItem);
+            if (_btnCloseProject != null) _btnCloseProject.Enabled = picked.Count > 1 || (it != null && ((it.Code != null && S.Find(it.Code) != null) || it.Ws != null));   // v10: a Workshop script too
             if (_btnClearScripts != null) _btnClearScripts.Enabled = _view.TickedCount > 0;
             if (_btnFindGrids != null) _btnFindGrids.Enabled = it != null && !it.Header && (it.Code != null || it.Ws != null);
             UpdateWorkshopButtons();
@@ -823,7 +867,9 @@ namespace SEBlueprintOrganizer
 
         void CloseProject()
         {
-            var it = _scripts.SelectedItem as SideItem;
+            var picked = SelectedScripts();
+            if (picked.Count > 1) { RemoveScripts(picked); return; }
+            var it = picked.Count == 1 ? picked[0] : _scripts.SelectedItem as SideItem;
             if (it != null && it.Ws != null) { RemoveWorkshopScript(it.Ws); return; }
             var p = it == null || it.Code == null ? null : S.Find(it.Code);
             if (p == null) { MessageBox.Show(this, "Click a script in the list on the right first (the highlighted one is the one removed).", "Remove from list", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
@@ -885,6 +931,9 @@ namespace SEBlueprintOrganizer
             var hl = _scripts.SelectedItem as SideItem;
             var hlCode = hl == null ? null : hl.Code;
             var hlWs = hl == null || hl.Ws == null ? null : hl.Ws.Id;
+            var keepSel = SelectedScripts();
+            var keepCodes = new HashSet<string>(keepSel.Where(x => x.Code != null).Select(x => x.Code), StringComparer.OrdinalIgnoreCase);
+            var keepWs = new HashSet<string>(keepSel.Where(x => x.Ws != null).Select(x => x.Ws.Id), StringComparer.OrdinalIgnoreCase);
             _syncing = true;
             try
             {
@@ -896,6 +945,13 @@ namespace SEBlueprintOrganizer
                 if (hlCode != null) HighlightScript(hlCode);
                 else if (hlWs != null)
                     for (int i = 0; i < _scripts.Items.Count; i++) { var x = (SideItem)_scripts.Items[i]; if (x.Ws != null && x.Ws.Id == hlWs) { _scripts.SelectedIndex = i; break; } }
+                if (keepSel.Count > 1)
+                    for (int i = 0; i < _scripts.Items.Count; i++)
+                    {
+                        var x = (SideItem)_scripts.Items[i];
+                        if (x.Header) continue;
+                        if ((x.Code != null && keepCodes.Contains(x.Code)) || (x.Ws != null && keepWs.Contains(x.Ws.Id))) _scripts.SetSelected(i, true);
+                    }
             }
             finally { _syncing = false; }
             UpdateCloseEnabled();
@@ -915,9 +971,12 @@ namespace SEBlueprintOrganizer
             _folders.Nodes.Add(all);
             _folders.Nodes.Add(root);
             var map = new Dictionary<string, TreeNode>(StringComparer.OrdinalIgnoreCase) { { "", root } };
+            var searching = _folderQuery.Length > 0;
+            var shown = searching ? FolderSearch.VisibleFolders(folders.Where(f => !f.Contains("/")), _folderQuery) : null;
             foreach (var f in folders)
             {
                 if (f.Contains("/")) continue;   // top-level folders only; each lists everything inside it ("All blueprints" lists the lot)
+                if (searching && !shown.Contains(f)) continue;   // folder search: only folders whose name contains the text
                 var parent = LibraryScan.FolderOf(f);
                 TreeNode pn;
                 if (!map.TryGetValue(parent, out pn)) pn = root;
@@ -926,6 +985,8 @@ namespace SEBlueprintOrganizer
                 pn.Nodes.Add(n);
                 map[f] = n;
             }
+            if (searching && root.Nodes.Count == 0 && !FolderSearch.NameMatches("local", _folderQuery))
+                root.Nodes.Add(new TreeNode("no folder matches \"" + _folderQuery + "\"") { Tag = "*", ForeColor = Theme.Dim });
             root.Expand();
             foreach (TreeNode n in AllNodes(_folders.Nodes)) if (expanded.Contains((string)n.Tag)) n.Expand();
             var sel = AllNodes(_folders.Nodes).FirstOrDefault(n => (string)n.Tag == (keep ?? "*"));
@@ -977,6 +1038,7 @@ namespace SEBlueprintOrganizer
             var wsView = _view.WorkshopIds.Count > 0;
             _grid.Columns["tick"].Visible = scriptView;
             _scriptBar.Visible = scriptView;
+            PlaceLibrarySearch();
             HeadLayout.FitHead(_libHead);   // v10: one head rule for every tab (ButtonGap below the lowest control)
 
             if (wsView)
