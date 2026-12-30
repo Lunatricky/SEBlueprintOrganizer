@@ -546,7 +546,7 @@ namespace SEBlueprintOrganizer.Core
         public static bool SameItem(string type, string tag, string group, string section, string kind, RecipeFinding f)
         {
             if (f == null) return false;
-            if (kind == "tag") return string.Equals(tag, f.Tag, StringComparison.OrdinalIgnoreCase);
+            if (kind == "tag") return string.Equals(tag, f.Tag, StringComparison.OrdinalIgnoreCase) && (string.IsNullOrEmpty(f.Type) || string.IsNullOrEmpty(type) || TypeSame(type, f.Type));
             if (kind == "block") return f.Kind == "block" && TypeSame(type, f.Type) && string.Equals(group ?? "", f.Group ?? "", StringComparison.OrdinalIgnoreCase);
             if (kind == "group") return f.Kind == "group" && (string.Equals(group, f.Group, StringComparison.OrdinalIgnoreCase) || LooseGroup(group, f.Group));
             if (kind == "customData") return string.Equals(section, f.Section, StringComparison.OrdinalIgnoreCase);
@@ -647,7 +647,7 @@ namespace SEBlueprintOrganizer.Core
         {
             if (f.Kind == "tag")
                 return !string.IsNullOrEmpty(item.Tag) && string.Equals(item.Tag, f.Tag, StringComparison.OrdinalIgnoreCase)
-                    && TypeSame(item.Type ?? "", f.Type ?? "")
+                    && (string.IsNullOrEmpty(f.Type) || string.IsNullOrEmpty(item.Type) || TypeSame(item.Type, f.Type))
                     && string.Equals(item.TagIn ?? "name", f.TagIn ?? "name", StringComparison.OrdinalIgnoreCase)
                     && string.Equals(item.Group ?? "", f.Group ?? "", StringComparison.OrdinalIgnoreCase);
             if (f.Kind == "block")

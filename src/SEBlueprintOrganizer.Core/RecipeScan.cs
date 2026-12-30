@@ -70,7 +70,7 @@ namespace SEBlueprintOrganizer.Core
     /// </summary>
     public static class RecipeScanner
     {
-        public const int Version = 4;
+        public const int Version = 5;
 
         static readonly Dictionary<string, string> TypeMap = new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -579,7 +579,8 @@ namespace SEBlueprintOrganizer.Core
                     m.TagArg = m.Params.Count > 1 ? 1 : 0;
                     continue;
                 }
-                if (Regex.IsMatch(b, @"\bis\s+T\b|\bas\s+T\b") && b.IndexOf("<T>", StringComparison.Ordinal) >= 0)
+                // A generic type test is `block is T` or `block as T`. The `<T>` is on the method, not always in the body.
+                if (Regex.IsMatch(b, @"\bis\s+T\b|\bas\s+T\b"))
                     m.Role = "typeCheck";
             }
             foreach (var m in methods)
@@ -707,6 +708,22 @@ namespace SEBlueprintOrganizer.Core
             }
             foreach (Match m in Regex.Matches(text, @"CustomName\s*\.\s*ToLower(?:Invariant)?\s*\(\s*\)\s*\.\s*Contains\s*\(\s*([^)]+)\)"))
                 AddTag(bag, Resolve(m.Groups[1].Value, symbols), TypeNear(text, m.Index, lists), file, LineOf(text, m.Index), true, false, false);
+            // A local copied from CustomName, then tested with IndexOf or Contains.
+            foreach (Match m in Regex.Matches(text, @"\b([A-Za-z_][A-Za-z0-9_]*)\s*\.\s*(?:Contains|IndexOf)\s*\(\s*([^,\)]+)"))
+            {
+                var local = m.Groups[1].Value;
+                if (local == "CustomName" || local == "CustomData") continue;
+                if (!AssignedFrom(text, local, "CustomName")) continue;
+                var id = Regex.Match(m.Groups[2].Value.Trim(), @"([A-Za-z_][A-Za-z0-9_]*)$");
+                if (id.Success) bag.NameVars.Add(id.Groups[1].Value);
+                var val = Resolve(m.Groups[2].Value, symbols);
+                if (val == null)
+                {
+                    var lit = Regex.Match(m.Groups[2].Value, "\"([^\"]+)\"");
+                    if (lit.Success) val = lit.Groups[1].Value;
+                }
+                AddTag(bag, val, TypeNear(text, m.Index, lists), file, LineOf(text, m.Index), true, false, false);
+            }
         }
 
         static void CollectHelperCalls(string text, string file, Dictionary<string, string> symbols, Dictionary<string, string> numbers, Dictionary<string, string> lists, List<MethodInfo> methods, FindingBag bag)
@@ -897,18 +914,19 @@ namespace SEBlueprintOrganizer.Core
         static string TypeNear(string text, int at, Dictionary<string, string> lists)
         {
             int start = Math.Max(0, at - 220);
-            var window = text.Substring(start, Math.Min(text.Length - start, 280));
-            var hits = Regex.Matches(window, @"\b(?:as|is)\s+(IMy[A-Za-z0-9]+)|<\s*(IMy[A-Za-z0-9]+)\s*>");
+            // Prefer a type test before this call. A later branch, such as the next block type, is not this tag's type.
+            var before = text.Substring(start, at - start);
+            var hits = Regex.Matches(before, @"\b(?:as|is)\s+(IMy[A-Za-z0-9]+)|\(\s*(IMy[A-Za-z0-9]+)\s*\)|<\s*(IMy[A-Za-z0-9]+)\s*>");
             for (int i = hits.Count - 1; i >= 0; i--)
             {
-                var imy = hits[i].Groups[1].Success ? hits[i].Groups[1].Value : hits[i].Groups[2].Value;
+                var imy = hits[i].Groups[1].Success ? hits[i].Groups[1].Value : hits[i].Groups[2].Success ? hits[i].Groups[2].Value : hits[i].Groups[3].Value;
                 var s = ShortType(imy);
                 if (s != null) return s;
             }
             if (lists != null)
             {
                 foreach (var kv in lists)
-                    if (window.IndexOf(kv.Key, StringComparison.Ordinal) >= 0)
+                    if (before.IndexOf(kv.Key, StringComparison.Ordinal) >= 0)
                     {
                         var s = ShortType(kv.Value);
                         if (s != null) return s;

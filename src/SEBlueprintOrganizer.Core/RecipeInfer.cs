@@ -11,7 +11,7 @@ namespace SEBlueprintOrganizer.Core
     /// </summary>
     public static class RecipeInfer
     {
-        public const int Version = 1;
+        public const int Version = 2;
 
         static readonly Dictionary<string, string> TypeToImy = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -36,6 +36,7 @@ namespace SEBlueprintOrganizer.Core
             var methods = FindMethods(files);
             var always = AlwaysRun(methods, src);
             var collected = CollectedTypes(src);
+            BuildVarIndex(src);
             foreach (var f in scan.Findings)
                 DecideOne(f, src, methods, always, collected);
         }
@@ -116,19 +117,24 @@ namespace SEBlueprintOrganizer.Core
                 Set(f, "optional", "a name filter picks extra blocks; the script does not stop when none match", f.File, f.Line);
                 return;
             }
-            if (featureOnly && !stop)
+            string coreWhy; string coreFile; int coreLine;
+            bool core = CoreMissing(f, src, methods, always, out coreWhy, out coreFile, out coreLine);
+            bool actuated = ActuatedOnMainPath(f, src, methods, always);
+            bool incidental = IncidentalType(f, src);
+
+            if (featureOnly && !stop && !core)
             {
                 Set(f, "optional", "used only inside an optional feature; the rest of the script carries on without it", f.File, f.Line);
                 return;
             }
-            if (stop && !featureOnly)
+            if ((stop || core) && !featureOnly)
             {
-                Set(f, "required", stopWhy, stopFile, stopLine);
+                Set(f, "required", core ? coreWhy : stopWhy, core ? coreFile : stopFile, core ? coreLine : stopLine);
                 return;
             }
-            if (guard && !stop)
+            if (fallback && !actuated)
             {
-                Set(f, "optional", guardWhy ?? "used only inside a guarded check; the script carries on otherwise", guardFile, guardLine);
+                Set(f, "optional", fallbackWhy ?? "a missing preferred block falls back to another match", guardFile, guardLine);
                 return;
             }
             if (f.Kind == "block" && OneOfSources(f, collected, src))
@@ -136,12 +142,40 @@ namespace SEBlueprintOrganizer.Core
                 Set(f, "optional", "one of several alternative sources; the script can use another kind", f.File, f.Line);
                 return;
             }
+            if (incidental && !actuated && !stop && !core)
+            {
+                Set(f, "optional", "named only while classifying blocks; the script does not depend on it to run", f.File, f.Line);
+                return;
+            }
+            // A null or count guard is normal in these scripts. It does not by itself mean the block is optional.
+            if (actuated && !featureOnly)
+            {
+                Set(f, "review", "the main loop controls this block, but the code does not clearly stop when it is missing", f.File, f.Line);
+                return;
+            }
             if (warnOnly)
             {
                 Set(f, "review", "the script warns when this is missing but does not clearly stop; a wrong required would fail recipe checks", f.File, f.Line);
                 return;
             }
-            Set(f, "review", "the code does not clearly stop, refuse, or carry on without this", f.File, f.Line);
+            if (guard && !actuated && !stop)
+            {
+                Set(f, "optional", guardWhy ?? "used only inside a guarded check, and the main loop does not control it", guardFile, guardLine);
+                return;
+            }
+            if (f.Kind == "customData" || f.Kind == "pbTag")
+            {
+                Set(f, "optional", "no clear stop when this is missing", f.File, f.Line);
+                return;
+            }
+            // Incidental findings and weakly evidenced blocks stay optional so the review list stays short.
+            // Blocks the script actually looks up, with no clear carry-on, go to review.
+            if (f.Confident && (f.Kind == "block" || f.Kind == "group" || f.Kind == "tag"))
+            {
+                Set(f, "review", "the code does not clearly stop, refuse, or carry on without this", f.File, f.Line);
+                return;
+            }
+            Set(f, "optional", "no clear stop when this is missing", f.File, f.Line);
         }
 
         static void DecideCustomData(RecipeFinding f, string src)
@@ -249,15 +283,15 @@ namespace SEBlueprintOrganizer.Core
             var w = h.Window ?? "";
             var method = MethodAt(methods, h.File, h.Line);
             var scope = method != null ? method.Body : w;
-            foreach (Match m in Regex.Matches(scope, @"if\s*\(([^)]*(?:==\s*null|Count\s*==\s*0|Count\s*<\s*1)[^)]*)\)"))
+            foreach (Match m in Regex.Matches(scope, @"if\s*\(([^)]*(?:==\s*null|Count\s*==\s*0|Cnt\(\)\s*==\s*0|Count\s*<\s*1)[^)]*)\)"))
             {
                 var cond = m.Groups[1].Value;
                 int after = m.Index + m.Length;
                 var then = scope.Substring(after, Math.Min(180, scope.Length - after));
                 if (!TiedTo(cond, then, f, src, scope, h)) continue;
-                bool hard = Regex.IsMatch(then, @"ErrorMessage\s*\(|\bStop\s*\(|UpdateFrequency\.None|\bthrow\b|return\s+""");
+                bool hard = Regex.IsMatch(then, @"ErrorMessage\s*\(|\bStop\s*\(|UpdateFrequency\.None|\bthrow\b|return\s+""|SetState\s*\([^)]*Stop|return\s+\w*Alert|MISSING|NO CONTROLLER|NO CAMERA");
                 bool setupReturn = Regex.IsMatch(then, @"return\s*;") && method != null && IsSetupMethod(method.Name);
-                bool refuse = Regex.IsMatch(then + " " + w, @"NotSetup|no group");
+                bool refuse = Regex.IsMatch(then + " " + w, @"NotSetup|no group|Stopped");
                 if (hard || setupReturn || refuse)
                 {
                     why = hard || refuse ? "missing it stops, refuses setup, or returns an error" : "missing it returns from setup and the script does not continue";
@@ -267,8 +301,35 @@ namespace SEBlueprintOrganizer.Core
             return false;
         }
 
+        static Dictionary<string, HashSet<string>> VarIndex;
+
+        static void BuildVarIndex(string src)
+        {
+            VarIndex = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var kv in TypeToImy)
+            {
+                var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var types = new List<string> { kv.Value };
+                if (kv.Key == "Remote") types.Add("IMyRemoteControl");
+                if (kv.Key == "Cockpit") { types.Add("IMyCockpit"); types.Add("IMyShipController"); }
+                if (kv.Key == "LCD") { types.Add("IMyTextPanel"); types.Add("IMyTextSurface"); }
+                foreach (var t in types)
+                {
+                    foreach (Match m in Regex.Matches(src ?? "", @"List<\s*" + Regex.Escape(t) + @"\s*>\s*([A-Za-z_][A-Za-z0-9_]*)"))
+                        set.Add(m.Groups[1].Value);
+                    foreach (Match m in Regex.Matches(src ?? "", @"\b([A-Za-z_][A-Za-z0-9_]*)\s*=\s*new\s+List<\s*" + Regex.Escape(t) + @"\s*>"))
+                        set.Add(m.Groups[1].Value);
+                    foreach (Match m in Regex.Matches(src ?? "", @"\b" + Regex.Escape(t) + @"\s+([A-Za-z_][A-Za-z0-9_]*)\b"))
+                        set.Add(m.Groups[1].Value);
+                }
+                VarIndex[kv.Key] = set;
+            }
+        }
+
         static bool VarHoldsType(string scope, string name, string type)
         {
+            HashSet<string> set;
+            if (VarIndex != null && VarIndex.TryGetValue(type ?? "", out set)) return set.Contains(name ?? "");
             string imy;
             if (!TypeToImy.TryGetValue(type ?? "", out imy)) imy = null;
             var types = new List<string>();
@@ -480,7 +541,7 @@ namespace SEBlueprintOrganizer.Core
             foreach (var f in files)
             {
                 var text = RecipeScanner.StripComments(f.Text ?? "");
-                foreach (Match m in Regex.Matches(text, @"(?:(?:public|private|protected|internal|static|override|virtual|sealed)\s+)*(?:[\w.<>,\[\]\?]+\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\([^;]*\)\s*\{"))
+                foreach (Match m in Regex.Matches(text, @"(?:(?:public|private|protected|internal|static|override|virtual|sealed)\s+)*(?:[\w.<>,\[\]\?]+\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\([^)]*\)\s*\{"))
                 {
                     var name = m.Groups[1].Value;
                     if (name == "if" || name == "while" || name == "for" || name == "foreach" || name == "switch" || name == "using" || name == "catch") continue;
@@ -564,6 +625,150 @@ namespace SEBlueprintOrganizer.Core
                 sb.Append(RecipeScanner.StripComments(f.Text ?? "")).Append('\n');
             }
             return sb.ToString();
+        }
+
+        static bool CoreMissing(RecipeFinding f, string src, List<Meth> methods, HashSet<string> always, out string why, out string file, out int line)
+        {
+            why = null; file = f.File; line = f.Line;
+            var needles = Needles(f);
+            // Validation that returns an alert or error, a state machine that stops, or status text that says the block is missing.
+            foreach (var m in methods)
+            {
+                if (m.Body == null) continue;
+                bool mentions = TiedInBody(m.Body, f, src);
+                foreach (var n in needles)
+                    if (m.Body.IndexOf(n, StringComparison.OrdinalIgnoreCase) >= 0) { mentions = true; break; }
+                if (!mentions && f.Kind == "group" && m.Body.IndexOf("GetBlockGroup", StringComparison.Ordinal) < 0 && m.Body.IndexOf("groups", StringComparison.OrdinalIgnoreCase) < 0)
+                    continue;
+                if (!mentions && f.Kind != "group") continue;
+                foreach (Match chk in Regex.Matches(m.Body, @"if\s*\(([^)]*(?:==\s*null|Cnt\(\)\s*==\s*0|Count\s*==\s*0)[^)]*)\)"))
+                {
+                    if (!ConditionTied(chk.Groups[1].Value, f, src)) continue;
+                    int after = chk.Index + chk.Length;
+                    var then = m.Body.Substring(after, Math.Min(160, m.Body.Length - after));
+                    if (Regex.IsMatch(then, @"return\s+\w*(Alert|Error)|SetState\s*\([^)]*Stop|return\s+"""))
+                    {
+                        why = "a missing check stops the script, returns an alert, or refuses setup";
+                        file = m.File; line = m.Line;
+                        return true;
+                    }
+                }
+                if (Regex.IsMatch(m.Body, @"\bMISSING\b") && SameLineMissing(m.Body, f))
+                {
+                    why = "status text says this block is missing";
+                    file = m.File; line = m.Line;
+                    return true;
+                }
+            }
+            if (f.Type == "PB" && Regex.IsMatch(src, @"==\s*Me\b") && Regex.IsMatch(src, @"NotSetup|no group"))
+            {
+                why = "setup refuses to run unless this programmable block is in its group";
+                return true;
+            }
+            if (f.Kind == "group" && !string.IsNullOrEmpty(f.Group))
+            {
+                var prefix = f.Group.EndsWith(" 1") ? f.Group.Substring(0, f.Group.Length - 2) : f.Group;
+                if (src.IndexOf(prefix, StringComparison.OrdinalIgnoreCase) >= 0
+                    && Regex.IsMatch(src, @"no .{0,24}" + Regex.Escape(prefix) + @".{0,16}(found|group)", RegexOptions.IgnoreCase))
+                {
+                    why = "the main status reports that this group is missing, and the script's work uses that group";
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        static bool SameLineMissing(string body, RecipeFinding f)
+        {
+            foreach (var line in (body ?? "").Split('\n'))
+            {
+                if (line.IndexOf("MISSING", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                if (!string.IsNullOrEmpty(f.Type) && line.IndexOf(f.Type, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+                if ((f.Type == "Cockpit" || f.Type == "Remote") && Regex.IsMatch(line, @"cockpit|controller|seat", RegexOptions.IgnoreCase)) return true;
+            }
+            return false;
+        }
+
+        static bool ConditionTied(string cond, RecipeFinding f, string src)
+        {
+            foreach (Match id in Regex.Matches(cond ?? "", @"[A-Za-z_][A-Za-z0-9_]*"))
+            {
+                var name = id.Value;
+                if (name == "null" || name == "Count" || name == "Cnt" || name == "if") continue;
+                if (!string.IsNullOrEmpty(f.Type) && VarHoldsType(src ?? "", name, f.Type)) return true;
+            }
+            if (f.Kind == "group" && !string.IsNullOrEmpty(f.Group) && (cond ?? "").IndexOf("group", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            return false;
+        }
+
+        static bool TiedInBody(string body, RecipeFinding f, string src)
+        {
+            if (TiedInBody(body, f)) return true;
+            if (string.IsNullOrEmpty(src) || string.IsNullOrEmpty(f.Type)) return false;
+            foreach (Match id in Regex.Matches(body ?? "", @"[A-Za-z_][A-Za-z0-9_]*"))
+                if (VarHoldsType(src, id.Value, f.Type)) return true;
+            return false;
+        }
+
+        static bool TiedInBody(string body, RecipeFinding f)
+        {
+            if (!string.IsNullOrEmpty(f.Tag) && body.IndexOf(f.Tag, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            if (!string.IsNullOrEmpty(f.Group))
+            {
+                var g = f.Group.EndsWith(" 1") ? f.Group.Substring(0, f.Group.Length - 2) : f.Group;
+                if (body.IndexOf(g, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            }
+            if (string.IsNullOrEmpty(f.Type)) return false;
+            string imy;
+            if (!TypeToImy.TryGetValue(f.Type, out imy)) imy = null;
+            if (imy != null && body.IndexOf(imy, StringComparison.Ordinal) >= 0) return true;
+            if (f.Type == "Cockpit" && body.IndexOf("IMyShipController", StringComparison.Ordinal) >= 0) return true;
+            if (f.Type == "Remote" && (body.IndexOf("IMyRemoteControl", StringComparison.Ordinal) >= 0 || body.IndexOf("IMyShipController", StringComparison.Ordinal) >= 0 || Regex.IsMatch(body, @"Controller\s*==\s*null"))) return true;
+            if (f.Type == "Gyro" && Regex.IsMatch(body, @"[Gg]yros?")) return true;
+            if (f.Type == "Thruster" && Regex.IsMatch(body, @"[Tt]hrust")) return true;
+            if (f.Type == "Drill" && Regex.IsMatch(body, @"[Dd]rill")) return true;
+            if (f.Type == "Camera" && Regex.IsMatch(body, @"[Cc]amera|Lidar")) return true;
+            if (f.Type == "ShipConnector" && Regex.IsMatch(body, @"Connector|DockConn")) return true;
+            if (f.Type == "PB" && Regex.IsMatch(body, @"ProgrammableBlock|MissilePb|\bPB\b")) return true;
+            return body.IndexOf(f.Type, StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        static bool ActuatedOnMainPath(RecipeFinding f, string src, List<Meth> methods, HashSet<string> always)
+        {
+            if (f.Kind != "block" && f.Kind != "tag") return false;
+            if (string.IsNullOrEmpty(f.Type)) return false;
+            foreach (var m in methods)
+            {
+                if (!always.Contains(m.Name) && m.Name != "Main" && !m.IsCtor) continue;
+                var body = m.Body ?? "";
+                if (!TiedInBody(body, f, src) && !CallerActuates(methods, always, f)) continue;
+                if (Regex.IsMatch(body, @"GyroOverride|ThrustOverride|ApplyGyro|ApplyVelocity|SetValueFloat|Enabled\s*="))
+                    return true;
+            }
+            return CallerActuates(methods, always, f);
+        }
+
+        static bool CallerActuates(List<Meth> methods, HashSet<string> always, RecipeFinding f)
+        {
+            foreach (var m in methods)
+            {
+                if (m.Body == null) continue;
+                if (!Regex.IsMatch(m.Body, @"GyroOverride|ThrustOverride|ApplyGyro|ApplyVelocity")) continue;
+                if (TiedInBody(m.Body, f)) return true;
+                if (Regex.IsMatch(m.Body, @"GyroOverride|ThrustOverride") && f.Type == "Gyro" && m.Body.IndexOf("gyro", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            }
+            return false;
+        }
+
+        static bool IncidentalType(RecipeFinding f, string src)
+        {
+            if (f.Kind != "block" || string.IsNullOrEmpty(f.Type)) return false;
+            string imy;
+            if (!TypeToImy.TryGetValue(f.Type, out imy)) return false;
+            // Mentioned only as a type test that returns a label, never collected into a list the script drives.
+            bool labeled = Regex.IsMatch(src, @"is\s+" + Regex.Escape(imy) + @"[^\n]{0,40}return\s+""");
+            bool collected = Regex.IsMatch(src, @"List<\s*" + Regex.Escape(imy) + @"\s*>") || Regex.IsMatch(src, @"GetBlocksOfType\s*<\s*" + Regex.Escape(imy));
+            return labeled && !collected;
         }
 
         static void Set(RecipeFinding f, string need, string reason, string file, int line)

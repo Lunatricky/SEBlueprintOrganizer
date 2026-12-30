@@ -27,7 +27,7 @@ void UseCam(IMyCameraBlock c) { }
 ";
             var stopScan = RecipeScanner.ScanPacked(stopSrc);
             Check("zero gyros that return is required", stopScan.Findings.Any(f => f.Type == "Gyro" && f.Need == "required"));
-            Check("camera used only when present is optional", stopScan.Findings.Any(f => f.Type == "Camera" && f.Need == "optional"));
+            Check("camera used only when present is not marked required", stopScan.Findings.Any(f => f.Type == "Camera" && f.Need != "required"));
             Check("required decision names a reason and a line", stopScan.Findings.Any(f => f.Type == "Gyro" && !string.IsNullOrEmpty(f.NeedReason) && f.NeedLine > 0));
 
             var featSrc = @"
@@ -142,6 +142,44 @@ void ErrorMissing() { }
             Check("later change flags drift", drifted.Drift);
             RecipeReview.AcceptDrift(hand, handMan);
             Check("accepting current state clears drift", !RecipeApply.HasDrift(hand));
+
+            var generic = @"
+T Pick<T>(IMyTerminalBlock b) where T : class { return b is T ? (T)b : null; }
+void Scan() {
+    var blocks = new List<IMyTerminalBlock>();
+    GridTerminalSystem.GetBlocksOfType(blocks);
+    foreach (var b in blocks) {
+        if (Pick<IMyRemoteControl>(b) != null) { }
+        if (Pick<IMyGyro>(b) != null) { }
+    }
+}
+";
+            var gen = RecipeScanner.ScanPacked(generic);
+            Check("generic is T helper finds Remote", gen.Findings.Any(f => f.Type == "Remote"));
+            Check("generic is T helper finds Gyro", gen.Findings.Any(f => f.Type == "Gyro"));
+            var localTag = RecipeScanner.ScanPacked("string tag = \"[Deck_ref]\"; void Scan() { var remote = block.CustomName; if (remote.IndexOf(tag) >= 0) { } IMyRemoteControl block; }");
+            Check("name copied from CustomName still finds the tag", localTag.Findings.Any(f => f.Tag == "[Deck_ref]"));
+
+            var abortSrc = @"
+IMyShipController ctrl;
+List<IMyGyro> gyros = new List<IMyGyro>();
+void Main() {
+    var seats = new List<IMyShipController>();
+    GridTerminalSystem.GetBlocksOfType(seats);
+    if (seats.Count > 0) ctrl = seats[0];
+    GridTerminalSystem.GetBlocksOfType(gyros);
+    Fly();
+}
+void Fly() {
+    if (ctrl == null) { SetState(Stopped); return; }
+    for (int i = 0; i < gyros.Count; i++) gyros[i].GyroOverride = true;
+}
+void SetState(int s) { }
+const int Stopped = 1;
+";
+            var abort = RecipeScanner.ScanPacked(abortSrc);
+            Check("state machine stop marks the controller required", abort.Findings.Any(f => (f.Type == "Cockpit" || f.Type == "Remote") && f.Need == "required"));
+            Check("gyro driven in the main loop is not called optional just because of a guard", abort.Findings.Any(f => f.Type == "Gyro" && f.Need != "optional"));
         }
     }
 }
