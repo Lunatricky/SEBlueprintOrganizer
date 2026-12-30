@@ -1,4 +1,5 @@
 using System;
+using System.Drawing;
 using System.Windows.Forms;
 
 namespace SEBlueprintOrganizer
@@ -13,9 +14,33 @@ namespace SEBlueprintOrganizer
     /// </summary>
     public class QuietForm : Form
     {
+        const string AppIconResourceName = "SEBlueprintOrganizer.Assets.app.ico";
+        static readonly Icon _appIcon = LoadAppIcon();
+
+        internal static Icon AppIcon { get { return _appIcon; } }
+
+        static Icon LoadAppIcon()
+        {
+            try
+            {
+                using (var stream = typeof(QuietForm).Assembly.GetManifestResourceStream(AppIconResourceName))
+                {
+                    return stream != null ? new Icon(stream) : null;
+                }
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
         protected override bool ShowWithoutActivation { get { return Program.NoActivate; } }
 
-        public QuietForm() { DialogLayout.Track(this); }
+        public QuietForm()
+        {
+            if (_appIcon != null) Icon = _appIcon;
+            DialogLayout.Track(this);
+        }
 
         protected override void OnLoad(EventArgs e)
         {
