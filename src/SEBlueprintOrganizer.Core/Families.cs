@@ -1,0 +1,265 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Runtime.Serialization;
+using System.Runtime.Serialization.Json;
+using System.Text;
+
+namespace SEBlueprintOrganizer.Core
+{
+    /// <summary>Blueprints that are versions of the same thing (from sidecars, else from names).</summary>
+    public class FamilyInfo
+    {
+        public string Name;
+        /// <summary>Newest first (bp.sbc changed time).</summary>
+        public List<BpEntry> Members = new List<BpEntry>();
+        public BpEntry Canonical { get { return Members.FirstOrDefault(m => m.Canonical); } }
+        public long Bytes { get { return Members.Sum(m => m.FolderBytes); } }
+        public BpEntry Newest { get { return Members.FirstOrDefault(); } }
+        /// <summary>v12d: the newest FULL blueprint: a newer "Part of" subgrid part is skipped (the newest overall without a context).</summary>
+        public BpEntry NewestFull(KeptContext ctx) { return ctx == null ? Newest : ctx.NewestFull(Members); }
+    }
+
+    public class DeletePlan
+    {
+        public string Family;
+        public List<BpEntry> Delete = new List<BpEntry>();
+        public List<BpEntry> Keep = new List<BpEntry>();
+        /// <summary>Asked for but kept, with the reason.</summary>
+        public List<KeyValuePair<BpEntry, string>> Protected = new List<KeyValuePair<BpEntry, string>>();
+        public long Bytes { get { return Delete.Sum(d => d.FolderBytes); } }
+        public long EstimatedZipBytes;
+        public string Summary
+        {
+            get
+            {
+                return Delete.Count == 0 ? "nothing to delete"
+                    : "delete " + Plural.N(Delete.Count, "blueprint") + ", " + BlueprintIndex.FormatBytes(Bytes) + " (snapshot about " + BlueprintIndex.FormatBytes(EstimatedZipBytes) + " in .history)";
+            }
+        }
+    }
+
+    [DataContract]
+    public class DeletedRecord
+    {
+        [DataMember(Name = "name", Order = 1)] public string Name;
+        [DataMember(Name = "path", Order = 2)] public string Path;
+        [DataMember(Name = "zip", Order = 3)] public string Zip;
+        [DataMember(Name = "family", Order = 4, EmitDefaultValue = false)] public string Family;
+        [DataMember(Name = "deletedAt", Order = 5)] public string DeletedAt;
+        [DataMember(Name = "expiresAt", Order = 6)] public string ExpiresAt;
+        [DataMember(Name = "bytes", Order = 7)] public long Bytes;
+        [DataMember(Name = "zipBytes", Order = 8)] public long ZipBytes;
+        [DataMember(Name = "files", Order = 9)] public int Files;
+        /// <summary>Set for a delete snapshot in .history.</summary>
+        public string SnapshotId;
+        public bool Expiring { get { return !string.IsNullOrEmpty(ExpiresAt); } }
+
+        public DateTime Expires { get { if (string.IsNullOrEmpty(ExpiresAt)) return DateTime.MaxValue; return DateTime.Parse(ExpiresAt, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal); } }
+        public DateTime Deleted { get { return DateTime.Parse(DeletedAt, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal); } }
+    }
+
+    public static class Families
+    {
+        public static List<FamilyInfo> Build(IEnumerable<BpEntry> entries)
+        {
+            return entries.Where(e => e.Family != null)
+                .GroupBy(e => e.Family, StringComparer.OrdinalIgnoreCase)
+                .Select(g => new FamilyInfo { Name = g.First().Family, Members = g.OrderByDescending(e => e.SbcTicks).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase).ToList() })
+                .OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        public static FamilyInfo Find(IEnumerable<BpEntry> entries, string family)
+        {
+            return Build(entries).FirstOrDefault(f => string.Equals(f.Name, family, StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>Why a blueprint must not be deleted, or null.</summary>
+        public static string ProtectReason(BpEntry e, IEnumerable<BpEntry> all)
+        {
+            if (e.Canonical) return "canonical";
+            var users = all.Where(o => o != e && o.HasSidecar && string.Equals(o.Source, e.Name, StringComparison.OrdinalIgnoreCase)).Select(o => o.Name).ToList();
+            if (users.Count > 0) return "source of " + string.Join(", ", users.Take(3)) + (users.Count > 3 ? " …" : "");
+            // v13: a member of a user-made family is a related build, not an older copy (an _1 / (2) name copy of another member still is)
+            var fam = UserFamilies.OptOutReason(e, all);
+            if (fam != null) return fam;
+            return null;
+        }
+
+        static DeletePlan Plan(FamilyInfo f, IEnumerable<BpEntry> all, Func<BpEntry, bool> delete, KeptContext ctx = null)
+        {
+            var p = new DeletePlan { Family = f.Name };
+            var allList = all.ToList();
+            foreach (var m in f.Members)
+            {
+                if (!delete(m)) { p.Keep.Add(m); continue; }
+                var why = ProtectReason(m, allList) ?? (ctx == null ? null : ctx.KeptReason(m));
+                if (why != null) { p.Protected.Add(new KeyValuePair<BpEntry, string>(m, why)); p.Keep.Add(m); continue; }
+                p.Delete.Add(m);
+            }
+            if (p.Keep.Count == 0 && p.Delete.Count > 0) { var n = p.Delete[0]; p.Delete.RemoveAt(0); p.Keep.Add(n); p.Protected.Add(new KeyValuePair<BpEntry, string>(n, "newest; a family always keeps one")); }
+            p.EstimatedZipBytes = EstimateZip(p.Delete);
+            return p;
+        }
+
+        /// <summary>
+        /// v12d: the context that knows the resolved families and subgrid parts. Null builds it from <paramref name="all"/> (falls back to none when it cannot).
+        /// </summary>
+        static KeptContext CtxOf(KeptContext ctx, IEnumerable<BpEntry> all)
+        {
+            if (ctx != null) return ctx;
+            try { return KeptContext.For(all); } catch (Exception ex) { Log.Warn("Kept versions: " + ex.Message); return null; }
+        }
+
+        /// <summary>
+        /// Keep the canonical one (if any) and the newest; delete the rest. v12d: when the newest is only a "Part of" subgrid part, the newest full
+        /// blueprint is kept as well, and is never deleted.
+        /// </summary>
+        public static DeletePlan KeepNewest(FamilyInfo f, IEnumerable<BpEntry> all, KeptContext ctx = null)
+        {
+            var newest = f.Newest;
+            ctx = CtxOf(ctx, all);
+            return Plan(f, all, m => m != newest && !m.Canonical, ctx);
+        }
+
+        public static DeletePlan KeepSelected(FamilyInfo f, IEnumerable<BpEntry> all, ICollection<string> keepNames)
+        {
+            return Plan(f, all, m => !keepNames.Contains(m.Name, StringComparer.OrdinalIgnoreCase));
+        }
+
+        /// <summary>v12d: never selects the newest full blueprint of a family whose newest blueprint is only a part of it.</summary>
+        public static DeletePlan OlderThan(FamilyInfo f, IEnumerable<BpEntry> all, DateTime localCutoff, KeptContext ctx = null)
+        {
+            return Plan(f, all, m => m.Changed < localCutoff, CtxOf(ctx, all));
+        }
+
+        /// <summary>Deflates up to 4 MB of each folder and scales up. Good enough for "about".</summary>
+        public static long EstimateZip(IEnumerable<BpEntry> list)
+        {
+            long total = 0;
+            foreach (var e in list)
+            {
+                try
+                {
+                    long sampled = 0, packed = 0, budget = 4L << 20;
+                    var files = new DirectoryInfo(e.Path).GetFiles("*", SearchOption.AllDirectories);
+                    long all = files.Sum(f => f.Length);
+                    var buf = new byte[81920];
+                    foreach (var fi in files.OrderByDescending(f => f.Length))
+                    {
+                        if (budget <= 0) break;
+                        using (var counter = new CountingStream())
+                        {
+                            using (var def = new DeflateStream(counter, CompressionLevel.Optimal, true))
+                            using (var fs = new FileStream(fi.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                            {
+                                int n;
+                                while (budget > 0 && (n = fs.Read(buf, 0, (int)Math.Min(buf.Length, budget))) > 0) { def.Write(buf, 0, n); sampled += n; budget -= n; }
+                            }
+                            packed += counter.Count;
+                        }
+                    }
+                    total += sampled == 0 ? 0 : (long)(all * ((double)packed / sampled));
+                }
+                catch { total += e.FolderBytes; }
+            }
+            return total;
+        }
+
+        class CountingStream : Stream
+        {
+            public long Count;
+            public override bool CanRead { get { return false; } }
+            public override bool CanSeek { get { return false; } }
+            public override bool CanWrite { get { return true; } }
+            public override long Length { get { return Count; } }
+            public override long Position { get { return Count; } set { } }
+            public override void Flush() { }
+            public override int Read(byte[] b, int o, int c) { throw new NotSupportedException(); }
+            public override long Seek(long o, SeekOrigin s) { throw new NotSupportedException(); }
+            public override void SetLength(long v) { }
+            public override void Write(byte[] b, int o, int c) { Count += c; }
+        }
+    }
+
+    public partial class Pusher
+    {
+        /// <summary>Trigger text of the snapshot taken before a delete; RestoreDeleted looks for it.</summary>
+        public static string DeleteTrigger(string name) { return "Before delete of " + name; }
+
+        /// <summary>
+        /// Snapshots each blueprint folder into Blueprints\.history (checked archive), then deletes the folder. The snapshots of one call
+        /// protect each other, so deleting several versions of a family at once keeps all of their snapshots until that family's next
+        /// snapshot (then the normal per-family retention applies). Stops at the first failure; nothing is deleted without a snapshot.
+        /// </summary>
+        public List<DeletedRecord> DeleteBlueprints(IEnumerable<BpEntry> list, Action<string> progress = null) { return DeleteBlueprints(list, progress, null, null); }
+
+        /// <summary>v12: abortable between blueprints (the one being deleted finishes: snapshot, then delete). <paramref name="result"/> receives done / skipped / not started.</summary>
+        public List<DeletedRecord> DeleteBlueprints(IEnumerable<BpEntry> list, Action<string> progress, BatchStop stop, BatchResult<BpEntry> result)
+        {
+            var done = new List<DeletedRecord>();
+            var root = Path.GetFullPath(BlueprintsDir).TrimEnd('\\', '/');
+            var batch = new List<string>();
+            try
+            {
+                var todo = list.ToList();
+                if (result != null) foreach (var x in todo) result.Items.Add(new BatchItem<BpEntry> { Item = x, State = BatchItemState.NotStarted });
+                for (int bi = 0; bi < todo.Count; bi++)
+                {
+                    var e = todo[bi];
+                    if (stop != null && stop.Requested) { if (result != null) result.Stopped = true; break; }
+                    BatchRun.TestSlowDown();
+                    var dir = Path.GetFullPath(e.Path).TrimEnd('\\', '/');
+                    if (!dir.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException(e.Name + " is not in " + root + "; not deleting");
+                    if (!Directory.Exists(dir)) { Log.Warn(e.Name + ": already gone"); if (result != null) { result.Items[bi].State = BatchItemState.Skipped; result.Items[bi].Message = "already gone"; } continue; }
+                    if (progress != null) progress("recycle bin " + e.Name + "\u2026");
+                    var snap = History.SnapshotToBin(dir, DeleteTrigger(e.Name), e.Family);   // v13 Kill: into the recycle bin (30 days), then delete
+                    batch.Add(snap.Id);
+                    Directory.Delete(dir, true);
+                    var rec = new DeletedRecord
+                    {
+                        Name = e.Name, Path = dir, Zip = snap.ArchivePath, SnapshotId = snap.Id, Family = snap.Family, Bytes = snap.OriginalBytes, ZipBytes = snap.PackedBytes, Files = snap.Files,
+                        DeletedAt = snap.Created, ExpiresAt = snap.Expires,
+                    };
+                    done.Add(rec);
+                    if (result != null) { result.Items[bi].State = BatchItemState.Done; result.Items[bi].Message = "snapshot " + snap.Id; }
+                    Log.Info("killed blueprint " + e.Name + " (" + BlueprintIndex.FormatBytes(rec.Bytes) + "); recycle bin " + snap.Id + " until " + snap.Expires);
+                }
+            }
+            finally { Mem.Release(); }
+            return done;
+        }
+
+        /// <summary>Deleted (killed) blueprints that can be put back: v13 the recycle bin entries, then the older delete snapshots in .history, newest first.</summary>
+        public List<DeletedRecord> DeletedList()
+        {
+            var res = new List<DeletedRecord>();
+            foreach (var s in History.ListBin().Concat(History.List().Where(s => (s.Trigger ?? "").StartsWith("Before delete of ", StringComparison.Ordinal))))
+                res.Add(new DeletedRecord
+                {
+                    Name = s.Blueprint, Path = LibraryScan.FullPath(BlueprintsDir, string.IsNullOrEmpty(s.RelPath) ? s.Blueprint : s.RelPath), Zip = s.ArchivePath, SnapshotId = s.Id,
+                    Family = s.Family, Bytes = s.OriginalBytes, ZipBytes = s.PackedBytes, Files = s.Files, DeletedAt = s.Created, ExpiresAt = s.Expires,
+                });
+            return res.OrderByDescending(r => r.DeletedAt, StringComparer.Ordinal).ToList();
+        }
+
+        /// <summary>Puts a deleted blueprint back (never over an existing folder): the newest delete snapshot of that name or id in .history. The snapshot is kept.</summary>
+        public string RestoreDeleted(string nameOrId)
+        {
+            var arg = (nameOrId ?? "").Trim();
+            var rec = DeletedList().FirstOrDefault(r => string.Equals(r.Name, arg, StringComparison.OrdinalIgnoreCase) || string.Equals(r.SnapshotId, arg.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase) || string.Equals(Path.GetFileName(r.Zip), arg, StringComparison.OrdinalIgnoreCase)
+                || (arg.Length > 0 && r.Path != null && r.Path.Replace('\\', '/').EndsWith("/" + arg.Replace('\\', '/').Trim('/'), StringComparison.OrdinalIgnoreCase)));   // v13: also the folder path (Ships/Name); newest first
+            if (rec == null) throw new FileNotFoundException("No deleted blueprint '" + nameOrId + "' in " + History.Root);
+            var s = History.Find(rec.SnapshotId);
+            if (s == null) throw new FileNotFoundException("Snapshot is gone: " + rec.SnapshotId);
+            var target = LibraryScan.FullPath(BlueprintsDir, string.IsNullOrEmpty(s.RelPath) ? s.Blueprint : s.RelPath);
+            if (Directory.Exists(target)) throw new IOException(target + " already exists; not overwriting");
+            var dest = History.Restore(s, target, false);
+            Log.Info("restored deleted blueprint " + rec.Name + " from snapshot " + s.Id);
+            return dest;
+        }
+    }
+}
