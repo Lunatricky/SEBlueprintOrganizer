@@ -159,7 +159,14 @@ namespace SEBlueprintOrganizer.Core
             }
             else if (!userOwned)
             {
-                next = MergeGenerated(existing, scan, gone, prev);
+                bool versionChanged = prev == null || prev.ScannerVersion != RecipeScanner.Version || prev.InferVersion != RecipeInfer.Version;
+                bool noDecisions = prev == null || prev.Decisions == null || prev.Decisions.Count == 0;
+                if (versionChanged && noDecisions)
+                {
+                    next = BuildGenerated(manifest, scan);
+                    KeepUserContent(existing, next);
+                }
+                else next = MergeGenerated(existing, scan, gone, prev);
                 writeRecipe = true;
             }
             else
@@ -171,6 +178,9 @@ namespace SEBlueprintOrganizer.Core
             CoverAndDrift(next, scan, gone, driftReasons, userOwned);
             DropGoneHandled(prev, gone);
             List<string> baseline = prev != null ? prev.AcceptedBaseline : null;
+            bool versionsChanged = prev != null && (prev.ScannerVersion != RecipeScanner.Version || prev.InferVersion != RecipeInfer.Version);
+            bool noUserDecisions = prev == null || prev.Decisions == null || prev.Decisions.Count == 0;
+            if (userOwned && versionsChanged && noUserDecisions) baseline = new List<string>(driftReasons);
             if (baseline == null && userOwned) baseline = new List<string>(driftReasons);
             if (baseline != null)
             {
@@ -277,6 +287,24 @@ namespace SEBlueprintOrganizer.Core
             return rec;
         }
 
+        static void KeepUserContent(Recipe existing, Recipe fresh)
+        {
+            if (existing == null || fresh == null) return;
+            existing.Fix();
+            RecipeSetup src, dst;
+            if (!existing.Setups.TryGetValue(GeneratedSetup, out src) || !fresh.Setups.TryGetValue(GeneratedSetup, out dst)) return;
+            dst.Fix();
+            foreach (var b in src.Blocks)
+                if (b.Note == null || !b.Note.StartsWith("Scan:", StringComparison.Ordinal)) dst.Blocks.Add(b);
+            foreach (var g in src.Groups)
+                if (g.Note == null || !g.Note.StartsWith("Scan:", StringComparison.Ordinal)) dst.Groups.Add(g);
+            foreach (var c in src.CustomData)
+                if (c.Note == null || !c.Note.StartsWith("Scan:", StringComparison.Ordinal)) dst.CustomData.Add(c);
+            foreach (var kv in existing.Setups)
+                if (!string.Equals(kv.Key, GeneratedSetup, StringComparison.OrdinalIgnoreCase) && !fresh.Setups.ContainsKey(kv.Key))
+                    fresh.Setups[kv.Key] = kv.Value;
+        }
+
         static Recipe MergeGenerated(Recipe existing, RecipeScanResult scan, List<RecipeScanNote> gone, RecipeScanFile prev)
         {
             existing.Fix();
@@ -297,6 +325,7 @@ namespace SEBlueprintOrganizer.Core
             }
             DropExcluded(existing, scan);
             DropUntouchedGenerated(existing, scan, prev);
+            RefreshGenerated(existing, scan);
             // Items the scanner wrote earlier that the code no longer shows stay in the file and are listed.
             var scanKeys = new HashSet<string>(scan.Findings.Select(f => f.Key), StringComparer.OrdinalIgnoreCase);
             foreach (var item in AllItems(existing))
@@ -389,6 +418,8 @@ namespace SEBlueprintOrganizer.Core
             foreach (var f in scan.Findings)
             {
                 if (f.Kind == "igc") continue;
+                // A generated recipe writes confident findings. Review-only findings are not drift.
+                if (!userOwned && !f.Confident) continue;
                 if (!Covered(have, f))
                     reasons.Add("code has " + Describe(f) + ", recipe does not");
             }
@@ -493,6 +524,33 @@ namespace SEBlueprintOrganizer.Core
             if (!string.IsNullOrEmpty(f.Tag)) return string.Equals(tag, f.Tag, StringComparison.OrdinalIgnoreCase);
             if (f.Kind == "block" || f.Kind == "name") return TypeSame(type, f.Type) && string.Equals(group ?? "", f.Group ?? "", StringComparison.OrdinalIgnoreCase);
             return false;
+        }
+
+        static void RefreshGenerated(Recipe rec, RecipeScanResult scan)
+        {
+            foreach (var st in rec.Setups.Values)
+            {
+                st.Fix();
+                foreach (var b in st.Blocks)
+                {
+                    if (b.Note == null || !b.Note.StartsWith("Scan:", StringComparison.Ordinal)) continue;
+                    var f = scan.Confident.FirstOrDefault(x => CoversFinding(new ItemRef { Kind = string.IsNullOrEmpty(b.Tag) ? (string.IsNullOrEmpty(b.Name) ? "block" : "name") : "tag", Type = b.Type, Tag = b.Tag, Group = b.Group, Name = b.Name, NameContains = b.NameContains, Subtype = b.Subtype }, x)
+                        || (!string.IsNullOrEmpty(b.Name) && x.Kind == "name" && string.Equals(x.Name, b.Name, StringComparison.OrdinalIgnoreCase)));
+                    if (f == null) continue;
+                    if (!string.IsNullOrEmpty(f.Type)) b.Type = f.Type;
+                    b.Note = NoteWithNeed(f);
+                    if (!scan.Findings.Any(x => x.UserDecided && CoversFinding(new ItemRef { Kind = "name", Name = b.Name, Type = b.Type, Tag = b.Tag }, x)))
+                        b.Required = IsRequiredNeed(f) ? (bool?)null : false;
+                }
+                foreach (var c in st.CustomData)
+                {
+                    if (c.Note == null || !c.Note.StartsWith("Scan:", StringComparison.Ordinal)) continue;
+                    var f = scan.Confident.FirstOrDefault(x => x.Kind == "customData" && string.Equals(x.Section, c.Section, StringComparison.OrdinalIgnoreCase));
+                    if (f == null) continue;
+                    c.Text = f.Text;
+                    c.Note = NoteWithNeed(f);
+                }
+            }
         }
 
         static void DropUntouchedGenerated(Recipe rec, RecipeScanResult scan, RecipeScanFile prev)

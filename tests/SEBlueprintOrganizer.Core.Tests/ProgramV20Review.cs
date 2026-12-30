@@ -214,6 +214,30 @@ void Echo(string s) { }
             Check("hand-written review keys are unique", review.Rows.Select(r => r.Key).Distinct(StringComparer.OrdinalIgnoreCase).Count() == review.Rows.Count);
             Check("recipe decision for gyro is not asked again", !review.Rows.Any(r => r.Uncertain && (r.What ?? "").IndexOf("Gyro", StringComparison.OrdinalIgnoreCase) >= 0 && !r.HandDiff));
             Check("a found recipe item is not also gone", !review.Rows.Any(r => r.Gone && (r.What ?? "").IndexOf("Gyro", StringComparison.OrdinalIgnoreCase) >= 0));
+
+            var iniSrc = @"
+const string SecA = ""Dock"";
+const string SecB = ""Transit"";
+const string LegacySec = ""Old"";
+double Cruise = 20;
+double Hover = 5;
+double IniD(MyIni ini, string sec, string key, double def) { return ini.Get(sec, key).ToDouble(def); }
+void ReadA(string sec) { Hover = IniD(_ini, sec, ""Hover"", Hover); }
+void ReadB(string sec) { Cruise = IniD(_ini, sec, ""Cruise"", Cruise); }
+void Load(bool migrateLegacy) {
+    if (migrateLegacy) ReadB(LegacySec);
+    ReadA(SecA);
+    ReadB(SecB);
+}
+MyIni _ini;
+";
+            var iniScan = RecipeScanner.ScanPacked(iniSrc);
+            var dock = iniScan.Findings.FirstOrDefault(f => f.Kind == "customData" && f.Section == "Dock");
+            var transit = iniScan.Findings.FirstOrDefault(f => f.Kind == "customData" && f.Section == "Transit");
+            Check("dock section keeps its own key", dock != null && (dock.Text ?? "").IndexOf("Hover=5", StringComparison.Ordinal) >= 0 && (dock.Text ?? "").IndexOf("Cruise", StringComparison.Ordinal) < 0);
+            Check("transit section keeps its own key and default", transit != null && (transit.Text ?? "").IndexOf("Cruise=20", StringComparison.Ordinal) >= 0);
+            Check("legacy migration section is not written", !iniScan.Findings.Any(f => f.Kind == "customData" && f.Section == "Old"));
+            Check("generated custom data has no blank values", !iniScan.Findings.Any(f => f.Kind == "customData" && (f.Text ?? "").Split('\n').Any(line => line.EndsWith("="))));
         }
     }
 }

@@ -11,7 +11,7 @@ namespace SEBlueprintOrganizer.Core
     /// </summary>
     public static class RecipeInfer
     {
-        public const int Version = 3;
+        public const int Version = 4;
 
         static readonly Dictionary<string, string> TypeToImy = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
