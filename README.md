@@ -124,6 +124,8 @@ bpo push <code> [--blueprint NAME] [--clear-customdata] [--wipe-all-customdata] 
 bpo copy <source> --code FS --setup DockShip [--force]
 bpo watch [--clear-customdata]
 bpo project list | add <folder> [--create ...] | remove <code>
+bpo recipe scan [<code>|--folder DIR] [--dry-run]   scan project source and draft or merge recipe.json
+bpo recipe drift [<code>]                          code vs recipe.json (exit 2 when they differ)
 bpo notes show|set|missing|restore|forget <blueprint>     the blueprint notes (bpo-notes.json)
 bpo family list|show|canonical|tag|keep-newest|keep|delete-older ...
 bpo deleted list | restore <name>
@@ -185,6 +187,8 @@ A project can keep a `recipe.json` next to its `blueprint-organizer.json` (it ma
 Block items match on `type` (aliases such as PB, LCD, Connector, Timer, Battery), `subtype`, `name`, `nameContains`, `tag`, `group`, `grid` and `count`. `tag` is looked for in the block name by default; `"tagIn"` says where the script reads it: `"name"`, `"customData"` (the tag is a whole Custom Data line, matched exactly like Flight Systems' `HasExactLine`; `"cdMatch": "contains"` matches text anywhere instead), `"either"` (name or Custom Data) or `"both"`. Check setup says which place is missing; Apply setup writes it (the name gets ` TAG` appended, the Custom Data gets the tag as a new last line, existing text untouched, never twice) into existing blocks only, also inside projections, only for required items that set `tagIn` and leave an unambiguous block (`"tagPrefer": "customData"` makes `either` write to the Custom Data instead of the name). Items are required unless `"required": false`. The setup is picked by name from the blueprint name (`TEST-FS-DockShip` → `DockShip`), else `default`, else the only setup.
 
 **Check setup…** (push page or right-click) and `bpo check-setup` are read-only: each item is OK, MISSING, or WRITE (Apply can fix it). **Apply setup** never creates blocks. It makes one backup, then tags PBs (by `pbName`, `--tag FS=#3`, or the picker), adds missing Custom Data sections or missing keys (`--replace-customdata` replaces whole sections), creating the Custom Data storage when a block has none, updates the notes file, re-checks, and restores the backup if the check fails. Custom Data items may only name sections the project owns in `blueprint-organizer.json`.
+
+**Recipe scanner.** When a local project is added, when the window opens, when you choose **Scan recipe…** on a script, and after an MDK deploy, the app reads the project's C# (including Shared files the `.csproj` compiles) and drafts what the script looks up: block types, names, groups, tags (and where they are read), and Custom Data sections and keys with defaults. Runtime sections such as `[Command]`, `[GPS Library]` and learned `[Missile N]` are left out. Confident findings go into `recipe.json` setup `Scanned` as optional items (`"required": false`) so a check warns and does not fail; each note starts with `Scan:` and names the file and line. Uncertain findings go into `recipe.scan.json` for a later review screen and are not checked. A hand-written `recipe.json` is never rewritten: the scan still records review items and drift. A rescan adds new findings and lists items that disappeared from the code; it does not delete them. The same source scanned twice leaves the files unchanged. The Scripts panel shows **recipe drift** when the code and the recipe no longer match. Workshop scripts are not scanned. CLI: `bpo recipe scan`, `bpo recipe drift`.
 
 ### Blueprint index and the "Other blueprint…" picker
 

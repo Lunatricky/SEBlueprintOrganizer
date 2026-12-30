@@ -41,7 +41,7 @@ namespace SEBlueprintOrganizer.Core
         static bool IgnoredStatus(string line)
         {
             if (line.EndsWith("setest.json", StringComparison.OrdinalIgnoreCase)) return true;   // renamed by `bpo migrate`, not committed yet
-            return line.StartsWith("??") && (line.EndsWith("blueprint-organizer.json", StringComparison.OrdinalIgnoreCase) || line.EndsWith("recipe.json", StringComparison.OrdinalIgnoreCase));
+            return line.StartsWith("??") && (line.EndsWith("blueprint-organizer.json", StringComparison.OrdinalIgnoreCase) || line.EndsWith("recipe.json", StringComparison.OrdinalIgnoreCase) || line.EndsWith("recipe.scan.json", StringComparison.OrdinalIgnoreCase));
         }
 
         public static int Run(string exe, string dir, string args, out string stdout, out string stderr)

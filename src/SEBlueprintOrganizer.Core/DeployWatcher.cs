@@ -122,6 +122,12 @@ namespace SEBlueprintOrganizer.Core
                 _lastHash[def.Code] = hash;
 
                 Log.Info("MDK deploy detected: " + Path.GetFileName(Path.GetDirectoryName(path)) + "\\script.cs (" + bytes.Length.ToString("N0") + " bytes)");
+                try
+                {
+                    var scan = RecipeApply.ApplyProject(def, false, msg => Log.Info(msg));
+                    if (scan != null && scan.Message != null) Log.Info("Recipe scan after deploy: " + scan.Message);
+                }
+                catch (Exception ex) { Log.Error("Recipe scan after deploy failed for " + def.Code + ": " + ex.Message); }
                 var cd = CustomData == CustomDataMode.WipeAll ? CustomDataMode.Manifest : CustomData;
                 var res = P.Push(new PushOptions { Code = def.Code, CustomData = cd, Unattended = true }, new UnattendedDecider());
                 var h = Pushed;

@@ -92,7 +92,7 @@ namespace SEBlueprintOrganizer
                 {
                     local++;
                     Log.Info("Removed project " + x.Code);
-                    _hasRecipe.Remove(x.Code); _latestStamp.Remove(x.Code);
+                    _hasRecipe.Remove(x.Code); _recipeDrift.Remove(x.Code); _latestStamp.Remove(x.Code);
                     if (_view.Codes.Contains(x.Code)) filterChanged = true;
                     _view.SetScript(x.Code, false);
                 }

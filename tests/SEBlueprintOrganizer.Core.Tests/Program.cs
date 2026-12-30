@@ -128,6 +128,7 @@ namespace SEBlueprintOrganizer.Core.Tests
                 new KeyValuePair<string, Action>("v13 FamilySnapshots", FamilySnapshotTests),
                 new KeyValuePair<string, Action>("v13 FamilyMigration", FamilyMigrationTests),
                 new KeyValuePair<string, Action>("folder search, multi remove, button layout", ListFixesTests),
+                new KeyValuePair<string, Action>("recipe scanner, merge and drift", RecipeScanTests),
             };
             foreach (var t in tests)
             {

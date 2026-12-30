@@ -26,6 +26,7 @@ namespace SEBlueprintOrganizer
         internal List<DupGroup> Dups = new List<DupGroup>();
         readonly Dictionary<string, string> _dupStatus = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string, bool> _hasRecipe = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        readonly Dictionary<string, bool> _recipeDrift = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string, string> _latestStamp = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         // view state
@@ -114,6 +115,7 @@ namespace SEBlueprintOrganizer
             H.KeptLookup = name => { var k = Kept; return k == null ? null : k.Family(name); };
             Up = new ScriptUpdater(S, H) { FamilyOf = H.FamilyOf };
             RefreshProjectInfo();
+            ScanOpenProjects("Scanning script recipes");
             LoadWorkshop();
             try
             {
@@ -133,6 +135,7 @@ namespace SEBlueprintOrganizer
             {
                 if (_hasRecipe.ContainsKey(p.Code) && _latestStamp.ContainsKey(p.Code)) continue;
                 _hasRecipe[p.Code] = File.Exists(Recipes.PathFor(p));
+                _recipeDrift[p.Code] = RecipeApply.HasDrift(p.Folder);
                 try
                 {
                     var ps = P.Prepare(p.Code);
@@ -434,7 +437,39 @@ namespace SEBlueprintOrganizer
         // ---------- data ----------
 
         internal bool HasRecipe(string code) { bool b; return code != null && _hasRecipe.TryGetValue(code, out b) && b; }
+        internal bool RecipeDrift(string code) { bool b; return code != null && _recipeDrift.TryGetValue(code, out b) && b; }
         internal string LatestStamp(string code) { string s; return code != null && _latestStamp.TryGetValue(code, out s) ? s : null; }
+
+        /// <summary>Scan local projects in the background. Workshop scripts are skipped: they have no project source.</summary>
+        internal void ScanOpenProjects(string what) { ScanProjects(S.Projects, what); }
+
+        internal void ScanProjects(IList<Project> projects, string what)
+        {
+            var list = (projects ?? new List<Project>()).Where(p => p != null).ToList();
+            if (list.Count == 0) return;
+            Bg(what, () =>
+            {
+                var msgs = new List<string>();
+                int i = 0;
+                foreach (var p in list)
+                {
+                    i++;
+                    Progress("Scanning recipe " + i + " of " + list.Count + ": " + p.Code);
+                    try { msgs.Add(RecipeApply.ApplyProject(p, false, Progress).Message); }
+                    catch (Exception ex) { msgs.Add(p.Code + ": " + ex.Message); Log.Error("Recipe scan " + p.Code + ": " + ex.Message); }
+                }
+                return msgs;
+            }, msgs =>
+            {
+                foreach (var p in S.Projects)
+                {
+                    _hasRecipe[p.Code] = File.Exists(Recipes.PathFor(p));
+                    _recipeDrift[p.Code] = RecipeApply.HasDrift(p.Folder);
+                }
+                RebuildSidebar();
+                SetStatus(msgs.Count == 1 ? msgs[0] : "Recipe scan finished for " + msgs.Count + " projects");
+            });
+        }
 
         void Reload()
         {
@@ -827,6 +862,7 @@ namespace SEBlueprintOrganizer
             var added = ProjectActions.Add(this, S);
             if (added.Count == 0) return;
             foreach (var p in added) Log.Info("Added project " + p.Code + " (" + p.Folder + ")");
+            ScanProjects(added, "Scanning recipe for " + string.Join(", ", added.Select(p => p.Code)));
             RefreshProjectInfo();
             Reload();
             foreach (var p in added) _view.SetScript(p.Code, true);
@@ -875,7 +911,7 @@ namespace SEBlueprintOrganizer
             if (p == null) { MessageBox.Show(this, "Click a script in the list on the right first (the highlighted one is the one removed).", "Remove from list", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
             if (!ProjectActions.Close(this, S, p)) return;
             Log.Info("Removed project " + p.Code);
-            _hasRecipe.Remove(p.Code); _latestStamp.Remove(p.Code);
+            _hasRecipe.Remove(p.Code); _recipeDrift.Remove(p.Code); _latestStamp.Remove(p.Code);
             _view.SetScript(p.Code, false);
             Reload();
         }
