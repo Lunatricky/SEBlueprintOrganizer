@@ -11,7 +11,7 @@ namespace SEBlueprintOrganizer.Core
     /// </summary>
     public static class RecipeInfer
     {
-        public const int Version = 2;
+        public const int Version = 3;
 
         static readonly Dictionary<string, string> TypeToImy = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -380,11 +380,6 @@ namespace SEBlueprintOrganizer.Core
                 why = "used only inside a guarded check; the script carries on otherwise";
                 return true;
             }
-            if (Regex.IsMatch(w, @"continue\s*;") && Regex.IsMatch(w, @"if\s*\("))
-            {
-                why = "a miss skips this block and the scan carries on";
-                return true;
-            }
             return false;
         }
 
@@ -664,6 +659,20 @@ namespace SEBlueprintOrganizer.Core
             {
                 why = "setup refuses to run unless this programmable block is in its group";
                 return true;
+            }
+            if (f.Kind == "name" && !string.IsNullOrEmpty(f.Name))
+            {
+                foreach (var m in methods)
+                {
+                    if (m.Body == null) continue;
+                    if (m.Body.IndexOf(f.Name, StringComparison.OrdinalIgnoreCase) < 0 && !Regex.IsMatch(src, Regex.Escape(f.Name))) continue;
+                    if (Regex.IsMatch(m.Body, @"Count\s*==\s*0") && Regex.IsMatch(m.Body, @"return\s*;") && Regex.IsMatch(m.Body, @"ERROR|not found|Required name", RegexOptions.IgnoreCase))
+                    {
+                        why = "the script reports an error and returns when no block has this name";
+                        file = m.File; line = m.Line;
+                        return true;
+                    }
+                }
             }
             if (f.Kind == "group" && !string.IsNullOrEmpty(f.Group))
             {

@@ -180,6 +180,40 @@ const int Stopped = 1;
             var abort = RecipeScanner.ScanPacked(abortSrc);
             Check("state machine stop marks the controller required", abort.Findings.Any(f => (f.Type == "Cockpit" || f.Type == "Remote") && f.Need == "required"));
             Check("gyro driven in the main loop is not called optional just because of a guard", abort.Findings.Any(f => f.Type == "Gyro" && f.Need != "optional"));
+
+            var skipSrc = @"
+List<IMyLargeTurretBase> turrets = new List<IMyLargeTurretBase>();
+const string REF = ""AIM REFERENCE"";
+void Reload() {
+    GridTerminalSystem.GetBlocksOfType(turrets);
+    for (int i = turrets.Count - 1; i >= 0; i--) {
+        IMyLargeTurretBase turret = turrets[i];
+        if (turret.CustomName == REF) { turrets.RemoveAt(i); continue; }
+    }
+}
+void Main() {
+    if (turrets.Count == 0) { Echo(""ERROR: not found""); return; }
+}
+void Echo(string s) { }
+";
+            var skip = RecipeScanner.ScanPacked(skipSrc);
+            Check("skipping a collected block is not evidence the turret is optional", skip.Findings.Any(f => f.Type == "Turret" && f.Need != "optional"));
+            Check("exact name uses the compared turret, not a nearby cockpit", skip.Findings.Any(f => f.Kind == "name" && f.Name == "AIM REFERENCE" && f.Type == "Turret"));
+
+            var empty = RecipeScanner.ScanPacked("void Scan() { GridTerminalSystem.GetBlockGroupWithName(groupName); } string groupName;");
+            Check("unresolved empty group is not a finding", !empty.Findings.Any(f => f.Kind == "group" && string.IsNullOrEmpty(f.Group)));
+
+            var handReview = Path.Combine(root, "hand-review");
+            Directory.CreateDirectory(handReview);
+            File.WriteAllText(Path.Combine(handReview, "Program.cs"), "void Main() { var g = new List<IMyGyro>(); GridTerminalSystem.GetBlocksOfType(g); var b = new List<IMyBeacon>(); GridTerminalSystem.GetBlocksOfType(b); }");
+            File.WriteAllText(Path.Combine(handReview, "blueprint-organizer.json"), "{ \"code\": \"HR\", \"name\": \"Hand\", \"pbTag\": \"[HR]\" }");
+            File.WriteAllText(Path.Combine(handReview, "recipe.json"), "{ \"code\": \"HR\", \"name\": \"Hand\", \"setups\": { \"Minimal\": { \"blocks\": [ { \"type\": \"Gyro\", \"required\": true } ] } } }");
+            var handReviewMan = Manifest.Load(Path.Combine(handReview, "blueprint-organizer.json"));
+            RecipeApply.ApplyFolder(handReview, handReviewMan);
+            var review = RecipeReview.Load(handReview, handReviewMan);
+            Check("hand-written review keys are unique", review.Rows.Select(r => r.Key).Distinct(StringComparer.OrdinalIgnoreCase).Count() == review.Rows.Count);
+            Check("recipe decision for gyro is not asked again", !review.Rows.Any(r => r.Uncertain && (r.What ?? "").IndexOf("Gyro", StringComparison.OrdinalIgnoreCase) >= 0 && !r.HandDiff));
+            Check("a found recipe item is not also gone", !review.Rows.Any(r => r.Gone && (r.What ?? "").IndexOf("Gyro", StringComparison.OrdinalIgnoreCase) >= 0));
         }
     }
 }

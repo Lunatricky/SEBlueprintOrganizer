@@ -159,7 +159,7 @@ namespace SEBlueprintOrganizer.Core
             }
             else if (!userOwned)
             {
-                next = MergeGenerated(existing, scan, gone);
+                next = MergeGenerated(existing, scan, gone, prev);
                 writeRecipe = true;
             }
             else
@@ -277,7 +277,7 @@ namespace SEBlueprintOrganizer.Core
             return rec;
         }
 
-        static Recipe MergeGenerated(Recipe existing, RecipeScanResult scan, List<RecipeScanNote> gone)
+        static Recipe MergeGenerated(Recipe existing, RecipeScanResult scan, List<RecipeScanNote> gone, RecipeScanFile prev)
         {
             existing.Fix();
             RecipeSetup st;
@@ -296,13 +296,14 @@ namespace SEBlueprintOrganizer.Core
                 AddFinding(st, f);
             }
             DropExcluded(existing, scan);
+            DropUntouchedGenerated(existing, scan, prev);
             // Items the scanner wrote earlier that the code no longer shows stay in the file and are listed.
-            var scanKeys = new HashSet<string>(scan.Confident.Select(f => f.Key), StringComparer.OrdinalIgnoreCase);
+            var scanKeys = new HashSet<string>(scan.Findings.Select(f => f.Key), StringComparer.OrdinalIgnoreCase);
             foreach (var item in AllItems(existing))
             {
                 if (item.Note == null || !item.Note.StartsWith("Scan:", StringComparison.Ordinal)) continue;
                 var key = KeyOf(item);
-                if (key != null && !scanKeys.Contains(key) && !scan.Confident.Any(f => CoversFinding(item, f)))
+                if (key != null && !scanKeys.Contains(key) && !scan.Findings.Any(f => CoversFinding(item, f)))
                     gone.Add(new RecipeScanNote { Kind = item.Kind, What = item.What, Note = item.Note, Why = "listed in recipe.json, not found in the current source" });
             }
             return existing;
@@ -385,7 +386,7 @@ namespace SEBlueprintOrganizer.Core
         static void CoverAndDrift(Recipe rec, RecipeScanResult scan, List<RecipeScanNote> gone, List<string> reasons, bool userOwned)
         {
             var have = KeysOf(rec);
-            foreach (var f in scan.Confident)
+            foreach (var f in scan.Findings)
             {
                 if (f.Kind == "igc") continue;
                 if (!Covered(have, f))
@@ -396,7 +397,7 @@ namespace SEBlueprintOrganizer.Core
                 // Test-bed items (exact block names, grids, absent sections) are user setups, not code lookups.
                 if (!string.IsNullOrEmpty(item.Name)) continue;
                 if (item.Kind == "pbTag") continue;
-                bool found = scan.Confident.Any(f => CoversFinding(item, f));
+                bool found = scan.Findings.Any(f => CoversFinding(item, f));
                 if (!found)
                 {
                     gone.Add(new RecipeScanNote { Kind = item.Kind, What = item.What, Note = item.Note, Why = "in recipe.json, not found in the current source" });
@@ -420,6 +421,7 @@ namespace SEBlueprintOrganizer.Core
             if (f.Kind == "group" && !string.IsNullOrEmpty(item.Group) && (string.Equals(item.Group, f.Group, StringComparison.OrdinalIgnoreCase) || LooseGroup(item.Group, f.Group))) return true;
             if (f.Kind == "customData" && string.Equals(item.Section, f.Section, StringComparison.OrdinalIgnoreCase)) return true;
             if (f.Kind == "pbTag" && item.Kind == "pbTag") return true;
+            if (f.Kind == "pbTag" && !string.IsNullOrEmpty(item.Tag) && (f.PbName ?? "").IndexOf(item.Tag, StringComparison.OrdinalIgnoreCase) >= 0) return true;
             if (f.Kind == "name" && string.Equals(item.Name, f.Name, StringComparison.OrdinalIgnoreCase)) return true;
             // a tagged block in the recipe covers a plain type the scanner found
             if (f.Kind == "block" && !string.IsNullOrEmpty(item.Type) && TypeSame(item.Type, f.Type) && string.IsNullOrEmpty(f.NameContains) && string.IsNullOrEmpty(f.Subtype)) return true;
@@ -491,6 +493,18 @@ namespace SEBlueprintOrganizer.Core
             if (!string.IsNullOrEmpty(f.Tag)) return string.Equals(tag, f.Tag, StringComparison.OrdinalIgnoreCase);
             if (f.Kind == "block" || f.Kind == "name") return TypeSame(type, f.Type) && string.Equals(group ?? "", f.Group ?? "", StringComparison.OrdinalIgnoreCase);
             return false;
+        }
+
+        static void DropUntouchedGenerated(Recipe rec, RecipeScanResult scan, RecipeScanFile prev)
+        {
+            // A generated item the user never decided should not linger as gone after a scanner upgrade.
+            if (prev != null && prev.Decisions != null && prev.Decisions.Count > 0) return;
+            foreach (var st in rec.Setups.Values)
+            {
+                st.Blocks.RemoveAll(b => b.Note != null && b.Note.StartsWith("Scan:", StringComparison.Ordinal) && !scan.Findings.Any(f => CoversFinding(new ItemRef { Kind = string.IsNullOrEmpty(b.Tag) ? "block" : "tag", Type = b.Type, Tag = b.Tag, Group = b.Group, Name = b.Name, NameContains = b.NameContains, Subtype = b.Subtype }, f)));
+                st.Groups.RemoveAll(g => g.Note != null && g.Note.StartsWith("Scan:", StringComparison.Ordinal) && !scan.Findings.Any(f => f.Kind == "group" && string.Equals(f.Group, g.Name, StringComparison.OrdinalIgnoreCase)));
+                st.CustomData.RemoveAll(c => c.Note != null && c.Note.StartsWith("Scan:", StringComparison.Ordinal) && !scan.Findings.Any(f => f.Kind == "customData" && string.Equals(f.Section, c.Section, StringComparison.OrdinalIgnoreCase)));
+            }
         }
 
         static void DropExcluded(Recipe rec, RecipeScanResult scan)

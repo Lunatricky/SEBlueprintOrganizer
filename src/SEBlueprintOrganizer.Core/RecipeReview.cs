@@ -77,7 +77,7 @@ namespace SEBlueprintOrganizer.Core
             if (file.DriftReasons != null) state.DriftReasons.AddRange(file.DriftReasons);
             ApplyStored(scan, file);
             state.Rows = BuildRows(scan, recipe, file, state.UserOwned);
-            state.NeedReview = state.Rows.Count(r => r.Uncertain || (r.Gone && string.IsNullOrEmpty(GoneState(file, r.Key))) || (r.HandDiff && !Accepted(file, r.Key)));
+            state.NeedReview = state.Rows.Count(r => r.Uncertain || (r.Gone && string.IsNullOrEmpty(GoneState(file, r.Key))));
             return state;
         }
 
@@ -202,13 +202,15 @@ namespace SEBlueprintOrganizer.Core
         static List<RecipeReviewRow> BuildRows(RecipeScanResult scan, Recipe recipe, RecipeScanFile file, bool userOwned)
         {
             var rows = new List<RecipeReviewRow>();
-            if (scan != null)
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (scan != null && !userOwned)
             {
                 foreach (var f in scan.Findings)
                 {
                     if (f.Kind == "igc") continue;
                     var need = f.Need ?? "review";
                     if (need == "excluded") continue;
+                    if (!seen.Add(f.Key ?? "")) continue;
                     rows.Add(new RecipeReviewRow
                     {
                         Key = f.Key,
@@ -232,6 +234,7 @@ namespace SEBlueprintOrganizer.Core
                 foreach (var g in file.Gone)
                 {
                     var key = "gone|" + (g.Kind ?? "") + "|" + (g.What ?? "");
+                    if (!seen.Add(key)) continue;
                     var kept = GoneState(file, key);
                     if (kept == "remove") continue;
                     rows.Add(new RecipeReviewRow
@@ -248,39 +251,66 @@ namespace SEBlueprintOrganizer.Core
             }
             if (userOwned && recipe != null && scan != null)
             {
+                // The hand-written recipe already decides its items. Differences are listed once, below.
                 List<string> reproduced, missed, extra;
-                RecipeApply.Compare(recipe, scan, true, out reproduced, out missed, out extra);
+                // Same coverage as gone checks: a recipe item is present when any finding covers it.
+                RecipeApply.Compare(recipe, scan, false, out reproduced, out missed, out extra);
                 foreach (var m in missed)
-                    AddHand(rows, file, "missing|" + m, m, "recipe has this, the scan does not", "missing");
+                {
+                    if (rows.Any(r => r.Gone && string.Equals(r.What, m, StringComparison.OrdinalIgnoreCase))) continue;
+                    AddHand(rows, file, seen, "missing|" + m, m, "recipe has this, the scan does not", "missing", true);
+                }
                 foreach (var x in extra)
-                    AddHand(rows, file, "extra|" + x, x, "the scan found this, the recipe does not", "extra");
+                {
+                    bool settled = BaselineHas(file, "code has " + x) || BaselineHas(file, x);
+                    AddHand(rows, file, seen, "extra|" + x, x, "the scan found this, the recipe does not", "extra", !settled);
+                }
+                var needSeen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var item in RecipeApply.HandItems(recipe))
                 {
                     var match = scan.Findings.FirstOrDefault(f => RecipeApply.SameItem(item.Type, item.Tag, item.Group, item.Section, item.Kind, f));
                     if (match == null || string.IsNullOrEmpty(match.Need) || match.Need == "review") continue;
                     bool recipeReq = item.Required;
                     bool inferReq = match.Need == "required";
-                    if (recipeReq != inferReq)
-                        AddHand(rows, file, "need|" + match.Key, RecipeApply.Describe(match),
-                            "recipe says " + (recipeReq ? "required" : "optional") + ", scan says " + match.Need + ". " + (match.NeedReason ?? ""),
-                            "required");
+                    if (recipeReq == inferReq) continue;
+                    var key = "need|" + match.Key;
+                    if (!needSeen.Add(key)) continue;
+                    // The recipe decision stands. The disagreement stays visible and does not add to the review count.
+                    AddHand(rows, file, seen, key, RecipeApply.Describe(match),
+                        "recipe says " + (recipeReq ? "required" : "optional") + ", scan says " + match.Need + ". " + (match.NeedReason ?? ""),
+                        "required", false);
                 }
             }
             return rows.OrderByDescending(r => r.Uncertain).ThenByDescending(r => r.Gone).ThenBy(r => r.What ?? "").ToList();
         }
 
-        static void AddHand(List<RecipeReviewRow> rows, RecipeScanFile file, string key, string what, string reason, string change)
+        static bool RecipeCovers(Recipe recipe, RecipeFinding f)
+        {
+            foreach (var item in RecipeApply.HandItems(recipe))
+                if (RecipeApply.SameItem(item.Type, item.Tag, item.Group, item.Section, item.Kind, f)) return true;
+            return false;
+        }
+
+        static bool BaselineHas(RecipeScanFile file, string reason)
+        {
+            if (file == null || file.AcceptedBaseline == null) return false;
+            return file.AcceptedBaseline.Any(b => string.Equals(b, reason, StringComparison.OrdinalIgnoreCase)
+                || (b ?? "").IndexOf(reason, StringComparison.OrdinalIgnoreCase) >= 0);
+        }
+
+        static void AddHand(List<RecipeReviewRow> rows, RecipeScanFile file, HashSet<string> seen, string key, string what, string reason, string change, bool counts)
         {
             if (Accepted(file, key)) return;
+            if (!seen.Add(key)) return;
             rows.Add(new RecipeReviewRow
             {
                 Key = key,
                 What = what,
-                Need = "review",
+                Need = counts ? "review" : "diff",
                 Reason = reason,
                 HandDiff = true,
                 HandChange = change,
-                Uncertain = true
+                Uncertain = counts
             });
         }
 

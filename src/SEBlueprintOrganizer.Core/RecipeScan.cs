@@ -70,7 +70,7 @@ namespace SEBlueprintOrganizer.Core
     /// </summary>
     public static class RecipeScanner
     {
-        public const int Version = 5;
+        public const int Version = 7;
 
         static readonly Dictionary<string, string> TypeMap = new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -155,6 +155,8 @@ namespace SEBlueprintOrganizer.Core
             FillDefaultsFromAssignedFields(bag, symbols);
             FinishIni(bag, methods, manifest, result);
             LateGroupReads(bag, symbols, lists);
+            DropEmptyFindings(bag);
+            DropWeakerTagTypes(bag);
             result.Findings = bag.Items;
             if (manifest != null && !string.IsNullOrWhiteSpace(manifest.PbTag ?? manifest.Code))
             {
@@ -293,6 +295,8 @@ namespace SEBlueprintOrganizer.Core
             public List<Dictionary<string, string>> Bound;
         }
 
+        class GroupLookup { public string File; public int Line; public string Arg; }
+
         class FindingBag
         {
             public List<RecipeFinding> Items = new List<RecipeFinding>();
@@ -300,6 +304,7 @@ namespace SEBlueprintOrganizer.Core
             public List<IniRead> Ini = new List<IniRead>();
             public List<TagUse> Tags = new List<TagUse>();
             public HashSet<string> GroupVars = new HashSet<string>(StringComparer.Ordinal);
+            public List<GroupLookup> GroupLookups = new List<GroupLookup>();
             public HashSet<string> PrefixVars = new HashSet<string>(StringComparer.Ordinal);
             public HashSet<string> NameVars = new HashSet<string>(StringComparer.Ordinal);
             public HashSet<string> StorageSections = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -627,6 +632,17 @@ namespace SEBlueprintOrganizer.Core
                 if (lists.TryGetValue(m.Groups[1].Value, out imy))
                     AddType(bag, imy, file, LineOf(text, m.Index), "GetBlocksOfType(" + m.Groups[1].Value + ")");
             }
+            // A helper that fills a typed list collects that block type.
+            foreach (Match m in Regex.Matches(text, @"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*[,)]"))
+            {
+                string imy;
+                if (!lists.TryGetValue(m.Groups[2].Value, out imy)) continue;
+                var helper = methods.FirstOrDefault(x => x.Name == m.Groups[1].Value && x.File == file);
+                if (helper == null) helper = methods.FirstOrDefault(x => x.Name == m.Groups[1].Value);
+                if (helper == null || helper.Body == null) continue;
+                if (helper.Body.IndexOf(".Add(", StringComparison.Ordinal) < 0 && helper.Body.IndexOf("as T", StringComparison.Ordinal) < 0) continue;
+                AddType(bag, imy, file, LineOf(text, m.Index), m.Groups[1].Value + " fills " + m.Groups[2].Value);
+            }
             foreach (Match m in Regex.Matches(text, @"\b(?:as|is)\s+(IMy[A-Za-z0-9]+)"))
                 AddType(bag, m.Groups[1].Value, file, LineOf(text, m.Index), "type check " + m.Groups[1].Value);
             foreach (var helper in methods.Where(x => x.Role == "typeCheck"))
@@ -648,7 +664,7 @@ namespace SEBlueprintOrganizer.Core
                 var id = Regex.Match(expr, @"([A-Za-z_][A-Za-z0-9_]*)$");
                 if (id.Success) bag.GroupVars.Add(id.Groups[1].Value);
                 if (!string.IsNullOrEmpty(name)) bag.Add(Find("group", file, line, true, null, "GetBlockGroupWithName looks up group " + name, group: name));
-                else bag.Add(Find("group", file, line, false, "group name is not a constant", "GetBlockGroupWithName with an unresolved name"));
+                else bag.GroupLookups.Add(new GroupLookup { File = file, Line = line, Arg = expr });
             }
 
             // Prefix plus a parsed number: StartsWith(prefix + " ") and the rest is read as an integer.
@@ -707,7 +723,11 @@ namespace SEBlueprintOrganizer.Core
                 AddTag(bag, val, TypeNear(text, m.Index, lists) ?? "PB", file, LineOf(text, m.Index), false, false, true);
             }
             foreach (Match m in Regex.Matches(text, @"CustomName\s*\.\s*ToLower(?:Invariant)?\s*\(\s*\)\s*\.\s*Contains\s*\(\s*([^)]+)\)"))
-                AddTag(bag, Resolve(m.Groups[1].Value, symbols), TypeNear(text, m.Index, lists), file, LineOf(text, m.Index), true, false, false);
+            {
+                var id = Regex.Match(m.Groups[1].Value.Trim(), @"([A-Za-z_][A-Za-z0-9_]*)$");
+                if (id.Success) bag.NameVars.Add(id.Groups[1].Value);
+                AddTag(bag, Resolve(m.Groups[1].Value.Replace(".ToLower()", "").Replace(".ToLowerInvariant()", ""), symbols), TypeNear(text, m.Index, lists), file, LineOf(text, m.Index), true, false, false);
+            }
             // A local copied from CustomName, then tested with IndexOf or Contains.
             foreach (Match m in Regex.Matches(text, @"\b([A-Za-z_][A-Za-z0-9_]*)\s*\.\s*(?:Contains|IndexOf)\s*\(\s*([^,\)]+)"))
             {
@@ -809,7 +829,14 @@ namespace SEBlueprintOrganizer.Core
                             string imy;
                             if (lists.TryGetValue(id, out imy)) { typedHay = true; tagType = ShortType(imy); if (tagType != null) break; }
                         }
-                        AddTag(bag, tag, typedHay ? tagType : TypeNear(text, callAt, lists), file, line, name, helper.Role == "cdLine", helper.Role == "cdContains" || (cd && helper.Role != "cdLine"));
+                        var useType = typedHay ? tagType : TypeNear(text, callAt, lists);
+                        if (useType == "Cockpit" && text.IndexOf("IMyTextSurfaceProvider", StringComparison.Ordinal) >= 0)
+                        {
+                            var back = text.Substring(Math.Max(0, callAt - 900), Math.Min(900, callAt));
+                            int cast = back.LastIndexOf("as IMyCockpit", StringComparison.Ordinal);
+                            if (cast >= 0 && Regex.IsMatch(back.Substring(cast), @"!=\s*null[\s\S]{0,500}continue")) useType = "LCD";
+                        }
+                        AddTag(bag, tag, useType, file, line, name, helper.Role == "cdLine", helper.Role == "cdContains" || (cd && helper.Role != "cdLine"));
                     }
                 }
             }
@@ -871,11 +898,12 @@ namespace SEBlueprintOrganizer.Core
 
         static void CollectSubtype(string text, string file, Dictionary<string, string> lists, FindingBag bag)
         {
-            foreach (Match m in Regex.Matches(text, @"Subtype(?:Name|Id)[^\n;]{0,60}(?:Contains|IndexOf)\s*\(\s*""([^""]+)"""))
+            foreach (Match m in Regex.Matches(text, @"Subtype(?:Name|Id)[\s\S]{0,80}(?:Contains|IndexOf)\s*\(\s*""([^""]+)"""))
             {
                 var sub = m.Groups[1].Value;
                 var type = TypeNear(text, m.Index, lists);
                 int line = LineOf(text, m.Index);
+                if (type == null && Regex.IsMatch(text.Substring(Math.Max(0, m.Index - 200), Math.Min(200, m.Index)), @"IMyGasTank")) type = "Tank";
                 if (type == "Tank")
                     bag.Add(Find("block", file, line, true, null, "subtype containing " + sub, type: type, subtype: sub));
                 else
@@ -911,14 +939,38 @@ namespace SEBlueprintOrganizer.Core
             bag.Tags.Add(new TagUse { Value = val, Type = type, File = file, Line = line, Name = name, CdLine = cdLine, CdContains = cdContains });
         }
 
+        static string TypeOfNameReceiver(string text, int at, Dictionary<string, string> lists)
+        {
+            int start = Math.Max(0, at - 80);
+            var window = text.Substring(start, at - start);
+            var m = Regex.Match(window, @"([A-Za-z_][A-Za-z0-9_]*)\s*\.\s*$");
+            if (!m.Success) return null;
+            var recv = m.Groups[1].Value;
+            if (lists != null)
+            {
+                string imy;
+                if (lists.TryGetValue(recv, out imy)) return ShortType(imy);
+            }
+            // The nearest declaration of the receiver before this comparison.
+            var decl = Regex.Matches(text.Substring(0, at), @"\b(IMy[A-Za-z0-9]+)\s+" + Regex.Escape(recv) + @"\b");
+            if (decl.Count > 0) return ShortType(decl[decl.Count - 1].Groups[1].Value);
+            return null;
+        }
+
         static string TypeNear(string text, int at, Dictionary<string, string> lists)
         {
-            int start = Math.Max(0, at - 220);
+            int start = Math.Max(0, at - 900);
             // Prefer a type test before this call. A later branch, such as the next block type, is not this tag's type.
             var before = text.Substring(start, at - start);
             var hits = Regex.Matches(before, @"\b(?:as|is)\s+(IMy[A-Za-z0-9]+)|\(\s*(IMy[A-Za-z0-9]+)\s*\)|<\s*(IMy[A-Za-z0-9]+)\s*>");
             for (int i = hits.Count - 1; i >= 0; i--)
             {
+                // A type test that continues past non-matches does not describe the code after it.
+                int hitAt = start + hits[i].Index;
+                var afterHit = text.Substring(hitAt, Math.Min(400, at - hitAt));
+                // `if (x != null) { ... continue; }` means the code after that block is not this type.
+                // `if (x == null) continue;` means the code after it is this type.
+                if (Regex.IsMatch(afterHit, @"!=\s*null[\s\S]{0,240}continue")) continue;
                 var imy = hits[i].Groups[1].Success ? hits[i].Groups[1].Value : hits[i].Groups[2].Success ? hits[i].Groups[2].Value : hits[i].Groups[3].Value;
                 var s = ShortType(imy);
                 if (s != null) return s;
@@ -1012,13 +1064,13 @@ namespace SEBlueprintOrganizer.Core
                 foreach (var k in kv.Value)
                 {
                     if (k.Default == null || k.AssignedTo == null) continue;
-                    if ((bag.GroupVars.Contains(k.AssignedTo) || UsedAsGroupArg(bag, k.AssignedTo)) && !k.Default.StartsWith("["))
+                    if ((bag.GroupVars.Contains(k.AssignedTo) || UsedAsGroupArg(bag, k.AssignedTo) || GroupLookupUses(bag, k.AssignedTo)) && !k.Default.StartsWith("["))
                         bag.Add(Find("group", k.File, k.Line, true, null, "INI default used as a group name: " + k.Default, group: k.Default));
                     if (bag.PrefixVars.Contains(k.AssignedTo) && !k.Default.StartsWith("["))
                         bag.Add(Find("group", k.File, k.Line, true, null, "INI default used as a numbered group prefix: " + k.Default, group: k.Default + " 1"));
                     if (k.Default.StartsWith("[") && k.Default.EndsWith("]") && (bag.NameVars.Contains(k.AssignedTo) || UsedInNameTest(bag, k.AssignedTo))
                         && !bag.Tags.Any(t => string.Equals(t.Value, k.Default, StringComparison.OrdinalIgnoreCase) && t.Type != null))
-                        AddTag(bag, k.Default, TypeOfNameVar(bag, k.AssignedTo), k.File, k.Line, true, false, false);
+                        AddTag(bag, k.Default, LcdIfSurfaceTag(bag, TypeOfNameVar(bag, k.AssignedTo)), k.File, k.Line, true, false, false);
                 }
             }
             FinishTags(bag);
@@ -1081,6 +1133,78 @@ namespace SEBlueprintOrganizer.Core
             }
         }
 
+        static bool GroupLookupUses(FindingBag bag, string assigned)
+        {
+            if (string.IsNullOrEmpty(assigned) || bag.GroupLookups.Count == 0) return false;
+            var names = new HashSet<string>(StringComparer.Ordinal) { assigned };
+            foreach (var src in bag.Sources)
+            {
+                foreach (Match p in Regex.Matches(src.Text ?? "", @"\b([A-Za-z_][A-Za-z0-9_]*)\s*(?:=>|\{\s*get\s*\{\s*return)\s*" + Regex.Escape(assigned) + @"\b"))
+                    names.Add(p.Groups[1].Value);
+            }
+            foreach (var g in bag.GroupLookups)
+            {
+                var arg = g.Arg ?? "";
+                foreach (var n in names)
+                    if (arg == n || arg.EndsWith("." + n, StringComparison.Ordinal)) return true;
+            }
+            // The lookup argument is a parameter, and a caller passes one of those names.
+            var all = string.Join("\n", bag.Sources.Select(s => s.Text ?? ""));
+            foreach (var g in bag.GroupLookups)
+            {
+                var id = Regex.Match(g.Arg ?? "", @"([A-Za-z_][A-Za-z0-9_]*)$");
+                if (!id.Success) continue;
+                foreach (var n in names)
+                    if (Regex.IsMatch(all, @"\.\s*" + Regex.Escape(n) + @"\b") && Regex.IsMatch(all, @"\b" + Regex.Escape(id.Groups[1].Value) + @"\b"))
+                        return names.Contains(n) && Regex.IsMatch(all, n);
+            }
+            return false;
+        }
+
+        static string LcdIfSurfaceTag(FindingBag bag, string type)
+        {
+            if (type != "Cockpit") return type;
+            foreach (var src in bag.Sources)
+            {
+                var text = src.Text ?? "";
+                if (text.IndexOf("IMyTextSurfaceProvider", StringComparison.Ordinal) < 0) continue;
+                if (Regex.IsMatch(text, @"as\s+IMyCockpit[\s\S]{0,200}!=\s*null[\s\S]{0,500}continue")) return "LCD";
+            }
+            return type;
+        }
+
+        static void DropWeakerTagTypes(FindingBag bag)
+        {
+            // The same tag can be attached to a nearby type and to the type actually tested. Keep the tested type.
+            foreach (var f in bag.Items.Where(x => x.Kind == "tag" && string.IsNullOrEmpty(x.Type)))
+            {
+                foreach (var src in bag.Sources)
+                {
+                    var text = src.Text ?? "";
+                    int at = text.IndexOf(f.Tag ?? "___", StringComparison.OrdinalIgnoreCase);
+                    if (at < 0) continue;
+                    if (text.IndexOf("IMyTextSurfaceProvider", StringComparison.Ordinal) >= 0 && text.IndexOf("CustomName", StringComparison.Ordinal) >= 0)
+                    { f.Type = "LCD"; break; }
+                }
+            }
+            var typed = new HashSet<string>(bag.Items.Where(f => f.Kind == "tag" && !string.IsNullOrEmpty(f.Type) && f.Type != "Cockpit").Select(f => f.Tag ?? ""), StringComparer.OrdinalIgnoreCase);
+            bag.Items.RemoveAll(f => f.Kind == "tag" && f.Type == "Cockpit" && typed.Contains(f.Tag ?? ""));
+        }
+
+        static void DropEmptyFindings(FindingBag bag)
+        {
+            bag.Items.RemoveAll(f =>
+            {
+                if (f.Kind == "group" && string.IsNullOrWhiteSpace(f.Group)) return true;
+                if (f.Kind == "name" && string.IsNullOrWhiteSpace(f.Name)) return true;
+                if (f.Kind == "customData" && string.IsNullOrWhiteSpace(f.Section)) return true;
+                if (f.Kind == "tag" && string.IsNullOrWhiteSpace(f.Tag)) return true;
+                if (f.Kind == "tag" && f.Tag != null && f.Tag.Trim().Length < 2) return true;
+                if (f.Kind == "tag" && f.Tag != null && f.Tag.IndexOf('[') < 0 && f.Tag.IndexOf('-') < 0 && f.Tag.IndexOf('_') < 0) return true;
+                return false;
+            });
+        }
+
         static bool UsedAsGroupArg(FindingBag bag, string name)
         {
             if (string.IsNullOrEmpty(name)) return false;
@@ -1095,6 +1219,11 @@ namespace SEBlueprintOrganizer.Core
             foreach (var f in bag.Sources)
             {
                 var text = f.Text ?? "";
+                foreach (Match use in Regex.Matches(text, @"\b(?:Has|Contains|IndexOf)\s*\([^)]*" + Regex.Escape(name)))
+                {
+                    var t = TypeNear(text, use.Index, null);
+                    if (t != null) return t;
+                }
                 int at = text.IndexOf(name, StringComparison.Ordinal);
                 while (at >= 0)
                 {
@@ -1113,9 +1242,29 @@ namespace SEBlueprintOrganizer.Core
         static bool UsedInNameTest(FindingBag bag, string name)
         {
             if (string.IsNullOrEmpty(name)) return false;
-            foreach (var f in bag.Sources)
-                if (Regex.IsMatch(f.Text ?? "", @"CustomName[^\n]{0,40}" + Regex.Escape(name))) return true;
+            foreach (var n in NamesFor(bag, name))
+            {
+                foreach (var f in bag.Sources)
+                {
+                    if (Regex.IsMatch(f.Text ?? "", @"CustomName[^\n]{0,40}" + Regex.Escape(n))) return true;
+                    if (Regex.IsMatch(f.Text ?? "", @"\b(?:Has|Contains|IndexOf)\s*\([^)]*" + Regex.Escape(n))) return true;
+                }
+            }
             return false;
+        }
+
+        static List<string> NamesFor(FindingBag bag, string assigned)
+        {
+            var names = new List<string> { assigned };
+            foreach (var src in bag.Sources)
+                foreach (Match p in Regex.Matches(src.Text ?? "", @"\b([A-Za-z_][A-Za-z0-9_]*)\s*(?:=>|\{\s*get\s*\{\s*return)\s*" + Regex.Escape(assigned) + @"\b"))
+                    if (!names.Contains(p.Groups[1].Value)) names.Add(p.Groups[1].Value);
+            // A field copied from that property is the same tag.
+            var all = string.Join("\n", bag.Sources.Select(s => s.Text ?? ""));
+            foreach (var n in names.ToList())
+                foreach (Match c in Regex.Matches(all, @"\b([A-Za-z_][A-Za-z0-9_]*)\s*=\s*[A-Za-z_][A-Za-z0-9_]*\." + Regex.Escape(n) + @"\b"))
+                    if (!names.Contains(c.Groups[1].Value)) names.Add(c.Groups[1].Value);
+            return names;
         }
 
         static bool AssignedFrom(string text, string local, string member)
@@ -1223,7 +1372,7 @@ namespace SEBlueprintOrganizer.Core
             {
                 var name = Resolve(expr, symbols);
                 int line = LineOf(text, index);
-                var type = TypeNear(text, index, lists);
+                var type = TypeOfNameReceiver(text, index, lists) ?? TypeNear(text, index, lists);
                 if (name == null) bag.Add(Find("name", file, line, false, "exact block name is not a constant", "exact name comparison with an unresolved name", type: type));
                 else bag.Add(Find("name", file, line, true, null, "exact name " + name, type: type, name: name));
             };

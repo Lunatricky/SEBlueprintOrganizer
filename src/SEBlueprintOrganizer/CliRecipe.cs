@@ -76,7 +76,7 @@ namespace SEBlueprintOrganizer
                 Console.WriteLine((state.Code ?? Path.GetFileName(folder)) + ": " + state.NeedReview + " need review" + (state.Drift ? ", recipe drift" : "") + (state.UserOwned ? ", hand-written recipe" : ""));
                 foreach (var row in state.Rows)
                 {
-                    var flag = row.Uncertain ? "review" : (row.Need ?? "");
+                    var flag = row.Uncertain ? "review" : (row.HandDiff ? "diff" : (row.Need ?? ""));
                     Console.WriteLine("  " + flag.PadRight(8) + " " + row.What + "  " + (row.Reason ?? "") + (string.IsNullOrEmpty(row.Where) ? "" : "  @ " + row.Where) + "  key=" + row.Key);
                 }
                 return state.NeedReview > 0 ? 2 : 0;
