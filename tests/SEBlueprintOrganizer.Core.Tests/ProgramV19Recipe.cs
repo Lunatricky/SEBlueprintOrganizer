@@ -118,9 +118,66 @@ void State() {
             Check("gone Gyro stays in recipe.json", afterGone.Setups["Scanned"].Blocks.Any(b => b.Type == "Gyro"));
             Check("gone Gyro is listed", goneApply.Gone > 0);
 
-            // HasExactLine -> customData line
-            var cd = RecipeScanner.ScanPacked("void F() { StaticConnectorStamp.HasExactLine(c.CustomData, \"[FS_home]\"); }");
-            Check("HasExactLine is customData line", cd.Findings.Any(f => f.Tag == "[FS_home]" && f.TagIn == "customData" && f.CdMatch == null));
+            // Invented helper names: the scanner follows the body, not the name.
+            var invented = @"
+const string OwnSec = ""Hull"";
+string Mark = ""[Hull_lamp]"";
+string ReadText(MyIni ini, string section, string key, string fallback) { return ini.Get(section, key).ToString(fallback); }
+bool LineIs(string data, string line) {
+    var parts = data.Split('\n');
+    for (int i = 0; i < parts.Length; i++) if (parts[i] == line) return true;
+    return false;
+}
+bool NameHasMark(string text, string tag) { return text.IndexOf(tag) >= 0; }
+void Load() { Mark = ReadText(ini, OwnSec, ""Lamp"", ""[Hull_lamp]""); }
+void Scan() {
+    var lamps = new List<IMyInteriorLight>();
+    GridTerminalSystem.GetBlocksOfType(lamps);
+    foreach (var lamp in lamps) {
+        if (NameHasMark(lamp.CustomName, Mark)) { }
+        if (LineIs(lamp.CustomData, ""[Hull_home]"")) { }
+    }
+}
+";
+            var inv = RecipeScanner.ScanPacked(invented);
+            Check("invented INI helper finds section Hull", inv.Findings.Any(f => f.Kind == "customData" && f.Section == "Hull"));
+            Check("invented name helper finds tag on the light", inv.Findings.Any(f => f.Tag == "[Hull_lamp]" && f.TagIn == "name"));
+            Check("invented line helper finds Custom Data tag", inv.Findings.Any(f => f.Tag == "[Hull_home]" && f.TagIn == "customData"));
+
+            var handSide = RecipeScanFile.Load(Path.Combine(hand, "recipe.scan.json"));
+            Check("first hand-written scan stores a baseline and does not flag drift", handSide != null && handSide.AcceptedBaseline != null && !handApply.Drift);
+            File.WriteAllText(Path.Combine(hand, "Program.cs"), "void Scan() { var gyros = new List<IMyGyro>(); GridTerminalSystem.GetBlocksOfType(gyros); var cams = new List<IMyCameraBlock>(); GridTerminalSystem.GetBlocksOfType(cams); }\n");
+            var handAgain = RecipeApply.ApplyFolder(hand, handMan);
+            Check("later source change flags drift on a hand-written recipe", handAgain.Drift);
+            Check("hand-written recipe still unchanged after drift", File.ReadAllText(Path.Combine(hand, "recipe.json")) == handRecipe);
+
+            // recipe.json change is noticed even when the source hash is the same
+            var edited = File.ReadAllText(Path.Combine(hand, "recipe.json")).Replace("written by hand", "edited by hand");
+            File.WriteAllText(Path.Combine(hand, "recipe.json"), edited);
+            var afterEdit = RecipeApply.ApplyFolder(hand, handMan);
+            Check("recipe edit is not treated as unchanged", !afterEdit.Unchanged);
+
+            // generated rewrite keeps a user setup and an unknown top-level field
+            var keep = Path.Combine(root, "keep");
+            Directory.CreateDirectory(keep);
+            File.WriteAllText(Path.Combine(keep, "Program.cs"), "void S() { var g = new List<IMyGyro>(); GridTerminalSystem.GetBlocksOfType(g); }");
+            var keepMan = new Manifest { Code = "KP", Name = "Keep", PbTag = "[KP]", Deploy = "Keep" };
+            RecipeApply.ApplyFolder(keep, keepMan);
+            var keepJson = File.ReadAllText(Path.Combine(keep, "recipe.json"));
+            keepJson = keepJson.TrimEnd() ;
+            if (keepJson.EndsWith("}")) keepJson = keepJson.Substring(0, keepJson.Length - 1) + ",\n  \"ownerNote\": \"keep me\"\n}\n";
+            // add a user setup
+            var keepRec = Recipe.Load(Path.Combine(keep, "recipe.json"));
+            keepRec.Setups["Mine"] = new RecipeSetup { Description = "user setup", Notes = "mine" };
+            keepRec.Setups["Mine"].Fix();
+            File.WriteAllText(Path.Combine(keep, "recipe.json"), keepRec.ToJson().TrimEnd().TrimEnd('}') + ",\n  \"ownerNote\": \"keep me\"\n}\n");
+            var keepSide = RecipeScanFile.Load(Path.Combine(keep, "recipe.scan.json"));
+            keepSide.Generated = true; keepSide.UserOwned = false; keepSide.SourceHash = "force"; keepSide.Save(Path.Combine(keep, "recipe.scan.json"));
+            File.WriteAllText(Path.Combine(keep, "Program.cs"), "void S() { var g = new List<IMyGyro>(); GridTerminalSystem.GetBlocksOfType(g); var c = new List<IMyCameraBlock>(); GridTerminalSystem.GetBlocksOfType(c); }");
+            RecipeApply.ApplyFolder(keep, keepMan);
+            var kept = Recipe.Load(Path.Combine(keep, "recipe.json"));
+            Check("rewrite keeps the user's setup", kept.Setups.ContainsKey("Mine"));
+            Check("rewrite keeps an unknown top-level field", File.ReadAllText(Path.Combine(keep, "recipe.json")).IndexOf("ownerNote", StringComparison.Ordinal) >= 0);
 
             // CustomData.Contains -> contains
             var contains = RecipeScanner.ScanPacked("const string MSEC = \"Mother\"; void F() { p.CustomData.Contains(\"[\" + MSEC + \"]\"); }");

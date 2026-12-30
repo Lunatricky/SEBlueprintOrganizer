@@ -50,13 +50,16 @@ namespace SEBlueprintOrganizer
                 var rp = Path.Combine(folder, Recipe.FileName);
                 if (File.Exists(rp)) try { recipe = Recipe.Load(rp); } catch (Exception ex) { Console.Error.WriteLine(ex.Message); return 1; }
                 if (recipe == null) { Console.WriteLine("No recipe.json. Drift is not checked until a recipe exists."); return 0; }
-                System.Collections.Generic.List<string> reproduced, missed, extra;
-                RecipeApply.Compare(recipe, scan, out reproduced, out missed, out extra);
-                Console.WriteLine("Reproduced " + reproduced.Count + ", missing from scan " + missed.Count + ", extra in scan " + extra.Count);
-                foreach (var x in missed) Console.WriteLine("  missing  " + x);
-                foreach (var x in extra) Console.WriteLine("  extra    " + x);
+                System.Collections.Generic.List<string> looseHit, looseMiss, looseExtra, strictHit, strictMiss, strictExtra;
+                RecipeApply.Compare(recipe, scan, false, out looseHit, out looseMiss, out looseExtra);
+                RecipeApply.Compare(recipe, scan, true, out strictHit, out strictMiss, out strictExtra);
+                Console.WriteLine("Loose (type): reproduced " + looseHit.Count + ", missing " + looseMiss.Count + ", extra " + looseExtra.Count);
+                Console.WriteLine("Strict (type, tag, tagIn, group): reproduced " + strictHit.Count + ", missing " + strictMiss.Count + ", extra " + strictExtra.Count);
+                foreach (var x in strictMiss) Console.WriteLine("  strict missing  " + x);
+                foreach (var x in strictExtra) Console.WriteLine("  strict extra    " + x);
+                foreach (var x in looseMiss) Console.WriteLine("  loose missing   " + x);
                 foreach (var x in scan.Review) Console.WriteLine("  review   " + RecipeApply.Describe(x) + (x.Why != null ? " (" + x.Why + ")" : ""));
-                return (missed.Count + extra.Count) > 0 ? 2 : 0;
+                return (strictMiss.Count + strictExtra.Count) > 0 ? 2 : 0;
             }
 
             bool dry = a.Has("--dry-run");

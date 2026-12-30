@@ -5,6 +5,7 @@ using System.Linq;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace SEBlueprintOrganizer.Core
 {
@@ -22,6 +23,10 @@ namespace SEBlueprintOrganizer.Core
         [DataMember(Name = "gone", Order = 7, EmitDefaultValue = false)] public List<RecipeScanNote> Gone;
         [DataMember(Name = "skippedSections", Order = 8, EmitDefaultValue = false)] public List<string> SkippedSections;
         [DataMember(Name = "files", Order = 9, EmitDefaultValue = false)] public List<string> Files;
+        [DataMember(Name = "scannerVersion", Order = 10)] public int ScannerVersion;
+        [DataMember(Name = "recipeHash", Order = 11, EmitDefaultValue = false)] public string RecipeHash;
+        /// <summary>Differences found on the first scan of a hand-written recipe. Later scans flag only differences that are not in this list.</summary>
+        [DataMember(Name = "acceptedBaseline", Order = 12, EmitDefaultValue = false)] public List<string> AcceptedBaseline;
         public string Path;
 
         public static RecipeScanFile Load(string path)
@@ -124,13 +129,14 @@ namespace SEBlueprintOrganizer.Core
             bool userOwned = existing != null && !generated;
             r.UserOwned = userOwned;
 
-            // Unchanged source: leave every file as it is.
-            if (prev != null && prev.SourceHash == scan.SourceHash && File.Exists(scanPath) && (existing != null || userOwned))
+            var recipeHash = File.Exists(recipePath) ? RecipeScanner.HashOf(File.ReadAllText(recipePath)) : "";
+            // Same source, same recipe, same scanner: leave every file as it is.
+            if (prev != null && prev.SourceHash == scan.SourceHash && prev.RecipeHash == recipeHash && prev.ScannerVersion == RecipeScanner.Version && File.Exists(scanPath))
             {
                 r.Unchanged = true;
                 r.Drift = prev.Drift;
                 r.Gone = prev.Gone == null ? 0 : prev.Gone.Count;
-                r.Message = (r.Code ?? "project") + ": source unchanged, recipe files left as they are" + (r.Drift ? " (recipe drift)" : "");
+                r.Message = (r.Code ?? "project") + ": source and recipe unchanged, recipe files left as they are" + (r.Drift ? " (recipe drift)" : "");
                 return r;
             }
 
@@ -156,12 +162,23 @@ namespace SEBlueprintOrganizer.Core
             }
 
             CoverAndDrift(next, scan, gone, driftReasons, userOwned);
+            List<string> baseline = prev != null ? prev.AcceptedBaseline : null;
+            if (userOwned)
+            {
+                if (baseline == null) baseline = new List<string>(driftReasons);
+                var fresh = driftReasons.Where(d => !baseline.Contains(d, StringComparer.OrdinalIgnoreCase)).ToList();
+                driftReasons.Clear();
+                driftReasons.AddRange(fresh);
+            }
             r.Gone = gone.Count;
             r.Drift = driftReasons.Count > 0;
 
             var scanFile = new RecipeScanFile
             {
                 SourceHash = scan.SourceHash,
+                RecipeHash = recipeHash,
+                ScannerVersion = RecipeScanner.Version,
+                AcceptedBaseline = userOwned ? baseline : null,
                 UserOwned = userOwned,
                 Generated = !userOwned,
                 Drift = r.Drift,
@@ -180,8 +197,12 @@ namespace SEBlueprintOrganizer.Core
 
             if (writeRecipe)
             {
+                var before = File.Exists(recipePath) ? File.ReadAllText(recipePath) : null;
                 var json = WriteRecipe(next, scan, !userOwned);
+                if (before != null) json = PreserveUnknownTopLevel(before, json);
                 r.RecipeWritten = WriteIfChanged(recipePath, json);
+                recipeHash = RecipeScanner.HashOf(File.Exists(recipePath) ? File.ReadAllText(recipePath) : json);
+                scanFile.RecipeHash = recipeHash;
             }
             var scanJson = scanFile.ToJson();
             r.ScanWritten = WriteIfChanged(scanPath, scanJson);
@@ -266,7 +287,7 @@ namespace SEBlueprintOrganizer.Core
 
         class ItemRef
         {
-            public string Kind, What, Note, Type, Tag, Group, Section, Name, NameContains, Subtype, PbName;
+            public string Kind, What, Note, Type, Tag, TagIn, Group, Section, Name, NameContains, Subtype, PbName;
         }
 
         static List<ItemRef> AllItems(Recipe rec)
@@ -276,7 +297,7 @@ namespace SEBlueprintOrganizer.Core
             foreach (var st in rec.Setups.Values)
             {
                 foreach (var b in st.Blocks)
-                    list.Add(new ItemRef { Kind = string.IsNullOrEmpty(b.Tag) ? "block" : "tag", What = DescribeBlock(b), Note = b.Note, Type = b.Type, Tag = b.Tag, Group = b.Group, Name = b.Name, NameContains = b.NameContains, Subtype = b.Subtype });
+                    list.Add(new ItemRef { Kind = string.IsNullOrEmpty(b.Tag) ? "block" : "tag", What = DescribeBlock(b), Note = b.Note, Type = b.Type, Tag = b.Tag, TagIn = b.TagIn, Group = b.Group, Name = b.Name, NameContains = b.NameContains, Subtype = b.Subtype });
                 foreach (var g in st.Groups)
                     list.Add(new ItemRef { Kind = "group", What = "group " + g.Name, Note = g.Note, Group = g.Name });
                 foreach (var c in st.CustomData)
@@ -472,23 +493,89 @@ namespace SEBlueprintOrganizer.Core
             return true;
         }
 
-        /// <summary>Compare a hand-written recipe with a fresh scan, without writing. Used by the report and by drift.</summary>
+        /// <summary>Loose compare: a block matches on type alone. Kept for the older drift view.</summary>
         public static void Compare(Recipe recipe, RecipeScanResult scan, out List<string> reproduced, out List<string> missed, out List<string> extra)
         {
+            List<string> sr, sm, se;
+            Compare(recipe, scan, false, out reproduced, out missed, out extra);
+            Compare(recipe, scan, true, out sr, out sm, out se);
+        }
+
+        /// <summary>strict = type, tag, tagIn and group must match. Otherwise a block matches on type alone.</summary>
+        public static void Compare(Recipe recipe, RecipeScanResult scan, bool strict, out List<string> reproduced, out List<string> missed, out List<string> extra)
+        {
             reproduced = new List<string>(); missed = new List<string>(); extra = new List<string>();
-            var items = AllItems(recipe);
-            foreach (var item in items)
+            foreach (var item in AllItems(recipe))
             {
-                if (!string.IsNullOrEmpty(item.Name)) continue; // test-bed names
-                bool hit = scan.Confident.Any(f => CoversFinding(item, f)) || scan.Findings.Any(f => CoversFinding(item, f));
+                if (!string.IsNullOrEmpty(item.Name)) continue;
+                bool hit = scan.Findings.Any(f => strict ? StrictMatch(item, f) : CoversFinding(item, f));
                 if (hit) reproduced.Add(item.What);
                 else missed.Add(item.What);
             }
-            var have = KeysOf(recipe);
             foreach (var f in scan.Confident)
             {
-                if (!Covered(have, f) && f.Kind != "igc") extra.Add(Describe(f));
+                if (f.Kind == "igc") continue;
+                bool hit = AllItems(recipe).Any(item => strict ? StrictMatch(item, f) : CoversFinding(item, f));
+                if (!hit) extra.Add(Describe(f));
             }
+        }
+
+        static bool StrictMatch(ItemRef item, RecipeFinding f)
+        {
+            if (f.Kind == "tag")
+                return !string.IsNullOrEmpty(item.Tag) && string.Equals(item.Tag, f.Tag, StringComparison.OrdinalIgnoreCase)
+                    && TypeSame(item.Type ?? "", f.Type ?? "")
+                    && string.Equals(item.TagIn ?? "name", f.TagIn ?? "name", StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(item.Group ?? "", f.Group ?? "", StringComparison.OrdinalIgnoreCase);
+            if (f.Kind == "block")
+                return item.Kind == "block" && string.IsNullOrEmpty(item.Tag) && TypeSame(item.Type, f.Type)
+                    && string.Equals(item.Group ?? "", f.Group ?? "", StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(item.Subtype ?? "", f.Subtype ?? "", StringComparison.OrdinalIgnoreCase);
+            if (f.Kind == "group") return string.Equals(item.Group, f.Group, StringComparison.OrdinalIgnoreCase) && item.Kind == "group";
+            if (f.Kind == "customData") return string.Equals(item.Section, f.Section, StringComparison.OrdinalIgnoreCase);
+            if (f.Kind == "pbTag") return item.Kind == "pbTag";
+            return false;
+        }
+
+        static string PreserveUnknownTopLevel(string original, string rewritten)
+        {
+            // Keep top-level keys the recipe model does not know, so a user addition survives a generated rewrite.
+            foreach (Match m in Regex.Matches(original, "\"([^\"]+)\"\\s*:"))
+            {
+                var key = m.Groups[1].Value;
+                if (key == "code" || key == "name" || key == "setups") continue;
+                if (rewritten.IndexOf("\"" + key + "\"", StringComparison.Ordinal) >= 0) continue;
+                // Only top-level: the match must sit before "setups" or after the setups object at depth 1. A simple check: key appears at indent of 2 spaces.
+                if (!Regex.IsMatch(original, "(?m)^  \"" + Regex.Escape(key) + "\"\\s*:")) continue;
+                var value = ExtractTopValue(original, key);
+                if (value == null) continue;
+                int at = rewritten.LastIndexOf('}');
+                if (at < 0) continue;
+                rewritten = rewritten.Substring(0, at).TrimEnd() + ",\n  \"" + key + "\": " + value + "\n}\n";
+            }
+            return rewritten;
+        }
+
+        static string ExtractTopValue(string json, string key)
+        {
+            var m = Regex.Match(json, "(?m)^  \"" + Regex.Escape(key) + "\"\\s*:\\s*");
+            if (!m.Success) return null;
+            int i = m.Index + m.Length;
+            if (i >= json.Length) return null;
+            if (json[i] == '"')
+            {
+                int j = i + 1;
+                while (j < json.Length && !(json[j] == '"' && json[j - 1] != '\\')) j++;
+                return json.Substring(i, Math.Min(json.Length, j + 1) - i);
+            }
+            int depth = 0, k = i;
+            for (; k < json.Length; k++)
+            {
+                if (json[k] == '{' || json[k] == '[') depth++;
+                else if (json[k] == '}' || json[k] == ']') { if (depth == 0) break; depth--; }
+                else if (json[k] == ',' && depth == 0) break;
+            }
+            return json.Substring(i, k - i).Trim();
         }
     }
 
