@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using SEBlueprintOrganizer.Core;
 
 namespace SEBlueprintOrganizer
@@ -9,10 +11,15 @@ namespace SEBlueprintOrganizer
         static int RecipeCmd(AppSettings s, Args a)
         {
             var sub = a.Pos.Count > 0 ? a.Pos[0].ToLowerInvariant() : "scan";
-            if (sub != "scan" && sub != "drift")
+            if (sub != "scan" && sub != "drift" && sub != "review" && sub != "decide" && sub != "gone" && sub != "accept" && sub != "accept-drift")
             {
                 Console.Error.WriteLine("Usage: bpo recipe scan [<code>|--folder DIR] [--dry-run]");
                 Console.Error.WriteLine("       bpo recipe drift [<code>]");
+                Console.Error.WriteLine("       bpo recipe review [<code>|--folder DIR]");
+                Console.Error.WriteLine("       bpo recipe decide [<code>|--folder DIR] --item KEY --required|--optional|--exclude [--type T] [--group G]");
+                Console.Error.WriteLine("       bpo recipe gone [<code>|--folder DIR] --item KEY --keep|--remove");
+                Console.Error.WriteLine("       bpo recipe accept [<code>|--folder DIR] --item KEY");
+                Console.Error.WriteLine("       bpo recipe accept-drift [<code>|--folder DIR]");
                 return 1;
             }
             var folderFlag = a.Get("--folder");
@@ -62,16 +69,74 @@ namespace SEBlueprintOrganizer
                 return (strictMiss.Count + strictExtra.Count) > 0 ? 2 : 0;
             }
 
-            bool dry = a.Has("--dry-run");
-            var result = p != null ? RecipeApply.ApplyProject(p, dry, msg => Console.Error.WriteLine(msg))
-                                   : RecipeApply.ApplyFolder(folder, manifest, dry, msg => Console.Error.WriteLine(msg));
+            if (sub == "review")
+            {
+                RecipeApply.ApplyFolder(folder, manifest, false, msg => Console.Error.WriteLine(msg));
+                var state = RecipeReview.Load(folder, manifest, msg => Console.Error.WriteLine(msg));
+                Console.WriteLine((state.Code ?? Path.GetFileName(folder)) + ": " + state.NeedReview + " need review" + (state.Drift ? ", recipe drift" : "") + (state.UserOwned ? ", hand-written recipe" : ""));
+                foreach (var row in state.Rows)
+                {
+                    var flag = row.Uncertain ? "review" : (row.Need ?? "");
+                    Console.WriteLine("  " + flag.PadRight(8) + " " + row.What + "  " + (row.Reason ?? "") + (string.IsNullOrEmpty(row.Where) ? "" : "  @ " + row.Where) + "  key=" + row.Key);
+                }
+                return state.NeedReview > 0 ? 2 : 0;
+            }
+
+            if (sub == "decide" || sub == "gone" || sub == "accept")
+            {
+                var keys = Items(a);
+                if (keys.Count == 0) { Console.Error.WriteLine("Pass --item KEY (repeat for several)."); return 1; }
+                bool dry = a.Has("--dry-run");
+                string msg;
+                if (sub == "decide")
+                {
+                    string need = a.Has("--required") ? "required" : a.Has("--optional") ? "optional" : a.Has("--exclude") ? "excluded" : null;
+                    if (need == null && a.Get("--type") == null && a.Get("--group") == null)
+                    {
+                        Console.Error.WriteLine("Pass --required, --optional or --exclude, and optionally --type or --group.");
+                        return 1;
+                    }
+                    msg = RecipeReview.Decide(folder, manifest, keys, need, a.Get("--type"), a.Has("--group") ? (a.Get("--group") ?? "") : null, dry);
+                }
+                else if (sub == "gone")
+                {
+                    if (!a.Has("--keep") && !a.Has("--remove")) { Console.Error.WriteLine("Pass --keep or --remove."); return 1; }
+                    msg = RecipeReview.Gone(folder, manifest, keys, a.Has("--remove"), dry);
+                }
+                else msg = RecipeReview.AcceptHand(folder, manifest, keys, dry);
+                Console.WriteLine(msg);
+                return 0;
+            }
+
+            if (sub == "accept-drift")
+            {
+                Console.WriteLine(RecipeReview.AcceptDrift(folder, manifest, a.Has("--dry-run")));
+                return 0;
+            }
+
+            bool dryScan = a.Has("--dry-run");
+            var result = p != null ? RecipeApply.ApplyProject(p, dryScan, msg => Console.Error.WriteLine(msg))
+                                   : RecipeApply.ApplyFolder(folder, manifest, dryScan, msg => Console.Error.WriteLine(msg));
             Console.WriteLine(result.Message ?? "");
             if (result.Scan != null)
             {
-                foreach (var f in result.Scan.Confident) Console.WriteLine("  " + RecipeApply.Describe(f));
-                foreach (var f in result.Scan.Review) Console.WriteLine("  review  " + RecipeApply.Describe(f) + (f.Why != null ? " (" + f.Why + ")" : ""));
+                foreach (var f in result.Scan.Findings)
+                {
+                    if (f.Kind == "igc") continue;
+                    Console.WriteLine("  " + (f.Need ?? "review").PadRight(8) + " " + RecipeApply.Describe(f) + (f.NeedReason != null ? " (" + f.NeedReason + ")" : ""));
+                }
             }
             return result.Skipped ? 1 : 0;
+        }
+
+        static List<string> Items(Args a)
+        {
+            var list = new List<string>();
+            var one = a.Get("--item");
+            if (!string.IsNullOrWhiteSpace(one))
+                foreach (var p in one.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
+                    list.Add(p.Trim());
+            return list;
         }
     }
 }

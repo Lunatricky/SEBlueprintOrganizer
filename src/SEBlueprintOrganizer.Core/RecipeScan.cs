@@ -35,6 +35,12 @@ namespace SEBlueprintOrganizer.Core
         public string Note;
         public string File;
         public int Line;
+        /// <summary>required, optional, review, or excluded. Set by inference, then by a user decision.</summary>
+        public string Need;
+        public string NeedReason;
+        public string NeedFile;
+        public int NeedLine;
+        public bool UserDecided;
         public string Key
         {
             get
@@ -64,7 +70,7 @@ namespace SEBlueprintOrganizer.Core
     /// </summary>
     public static class RecipeScanner
     {
-        public const int Version = 3;
+        public const int Version = 4;
 
         static readonly Dictionary<string, string> TypeMap = new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -161,6 +167,7 @@ namespace SEBlueprintOrganizer.Core
                 });
             }
             result.Findings = bag.Items;
+            RecipeInfer.Decide(result, stripped);
             return result;
         }
 

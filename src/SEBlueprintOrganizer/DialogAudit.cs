@@ -689,6 +689,7 @@ namespace SEBlueprintOrganizer
             add("Results (ResultsDialog, display only)", () => new ResultsDialog(new List<GridUpdateResult>()), false, true);
             add("Static test summary (StaticSummaryDialog, display only)", () => new StaticSummaryDialog(new List<StaticReport>()), false, true);
             add("Guided cleanup (GuidedCleanupDialog)", () => new GuidedCleanupDialog(SampleGuided()));   // v18 W
+            add("Review recipe (RecipeReviewDialog)", () => RecipeReviewDialog.ForAudit());
             return list;
         }
 

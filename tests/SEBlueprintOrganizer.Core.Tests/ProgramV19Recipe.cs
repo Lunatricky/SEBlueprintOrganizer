@@ -68,7 +68,7 @@ void State() {
             Check("first apply writes recipe.json", File.Exists(Path.Combine(proj, "recipe.json")) && first.RecipeWritten);
             var recipe = Recipe.Load(Path.Combine(proj, "recipe.json"));
             Check("generated setup is Scanned", recipe.Setups.ContainsKey("Scanned"));
-            Check("generated items are optional", recipe.Setups["Scanned"].Blocks.All(b => b.Required == false));
+            Check("generated items stay optional unless inference marks them required", recipe.Setups["Scanned"].Blocks.All(b => b.Required == false || b.IsRequired));
             Check("generated notes name the source", recipe.Setups["Scanned"].Blocks.Any(b => b.Note != null && b.Note.StartsWith("Scan:")));
             Check("review sidecar exists", File.Exists(Path.Combine(proj, "recipe.scan.json")));
             var recipeText = File.ReadAllText(Path.Combine(proj, "recipe.json"));

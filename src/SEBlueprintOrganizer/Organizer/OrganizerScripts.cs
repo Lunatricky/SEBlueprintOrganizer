@@ -20,7 +20,7 @@ namespace SEBlueprintOrganizer
         Dictionary<string, int> _hashBps = new Dictionary<string, int>();
         SearchBox _scriptSearch;
         RadioButton _showAll, _showLocal, _showWs;
-        Button _btnFindGrids, _btnFindAll, _btnWsTitles, _btnWsRescan;
+        Button _btnFindGrids, _btnFindAll, _btnWsTitles, _btnWsRescan, _btnReviewRecipe;
         ComboBox _scriptSort;
         string _scriptQuery = "";
 
@@ -108,7 +108,7 @@ namespace SEBlueprintOrganizer
                     _scripts.Items.Add(new SideItem
                     {
                         Code = p.Code, Title = p.Code + "  " + p.Name, Count = row.N,
-                        Sub = (HasRecipe(p.Code) ? "recipe.json" : "no recipe.json") + (RecipeDrift(p.Code) ? " · recipe drift" : "") + (stamp != null ? " · build " + stamp.Substring(stamp.IndexOf(' ') + 1) : "") + (sort == ScriptSort.Date && row.D > DateTime.MinValue ? " · edited " + row.D.ToString("yyyy-MM-dd") : ""),
+                        Sub = (HasRecipe(p.Code) ? "recipe.json" : "no recipe.json") + (RecipeNeedReview(p.Code) > 0 ? " · " + RecipeNeedReview(p.Code) + " need review" : "") + (RecipeDrift(p.Code) ? " · recipe drift" : "") + (stamp != null ? " · build " + stamp.Substring(stamp.IndexOf(' ') + 1) : "") + (sort == ScriptSort.Date && row.D > DateTime.MinValue ? " · edited " + row.D.ToString("yyyy-MM-dd") : ""),
                     });
                 }
             }
@@ -179,6 +179,8 @@ namespace SEBlueprintOrganizer
                 m.Items.Add(Item(_view.IsSelected(it.Code) ? "Unselect (stop filtering)" : "Select (filter blueprints by it)", () => ToggleScript(it.Code)));
                 var p = S.Find(it.Code);
                 if (p != null) m.Items.Add(Item("Scan recipe…", () => ScanProjects(new[] { p }, "Scanning recipe for " + p.Code)));
+                if (p != null) m.Items.Add(Item("Review recipe…", () => OpenRecipeReview(p)));
+                if (p != null && RecipeDrift(p.Code)) m.Items.Add(Item("Accept current recipe state", () => AcceptRecipeDrift(p)));
                 if (p != null) m.Items.Add(Item("Open project folder", () => OpenFolder(p.Folder)));
                 m.Items.Add(new ToolStripSeparator());
                 m.Items.Add(Item(RemoveMenuText(it), () => CloseProject()));
