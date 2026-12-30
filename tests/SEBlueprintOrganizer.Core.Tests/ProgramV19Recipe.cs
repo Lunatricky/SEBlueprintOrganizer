@@ -144,6 +144,32 @@ void Scan() {
             Check("invented name helper finds tag on the light", inv.Findings.Any(f => f.Tag == "[Hull_lamp]" && f.TagIn == "name"));
             Check("invented line helper finds Custom Data tag", inv.Findings.Any(f => f.Tag == "[Hull_home]" && f.TagIn == "customData"));
 
+            var cfgSrc = @"
+const string Label = ""[Deck_lamp]"";
+class Cfg { public string LampTag = Label; }
+string Keep(MyIni ini, string section, string key, string cur) { return ini.ContainsKey(section, key) ? ini.Get(section, key).ToString("""") : cur; }
+void ReadTags(string section, Cfg cfg) { cfg.LampTag = Keep(ini, section, ""Lamp"", cfg.LampTag); }
+void Load(Cfg cfg) { ReadTags(""Deck Tags"", cfg); }
+void Scan(Cfg cfg) {
+    var lamps = new List<IMyInteriorLight>();
+    GridTerminalSystem.GetBlocksOfType(lamps);
+    var tag = cfg.LampTag;
+    foreach (var lamp in lamps) if (lamp.CustomName.Contains(tag)) { }
+    var turrets = new List<IMyLargeTurretBase>();
+    GridTerminalSystem.GetBlocksOfType(turrets);
+    const string Aim = ""BOW MARK"";
+    foreach (var t in turrets) if (t.CustomName == Aim) { }
+    var bay = GridTerminalSystem.GetBlockGroupWithName(""Deck Bay"");
+    var cams = new List<IMyCameraBlock>();
+    if (bay != null) bay.GetBlocksOfType(cams);
+}
+";
+            var cfgScan = RecipeScanner.ScanPacked(cfgSrc);
+            Check("config field tag is followed", cfgScan.Findings.Any(f => f.Tag == "[Deck_lamp]"));
+            Check("config INI section is resolved", cfgScan.Findings.Any(f => f.Kind == "customData" && f.Section == "Deck Tags"));
+            Check("exact block name is found", cfgScan.Findings.Any(f => f.Kind == "name" && f.Name == "BOW MARK" && f.Type == "Turret"));
+            Check("group read attaches the camera", cfgScan.Confident.Any(f => f.Type == "Camera" && f.Group == "Deck Bay"));
+
             var handSide = RecipeScanFile.Load(Path.Combine(hand, "recipe.scan.json"));
             Check("first hand-written scan stores a baseline and does not flag drift", handSide != null && handSide.AcceptedBaseline != null && !handApply.Drift);
             File.WriteAllText(Path.Combine(hand, "Program.cs"), "void Scan() { var gyros = new List<IMyGyro>(); GridTerminalSystem.GetBlocksOfType(gyros); var cams = new List<IMyCameraBlock>(); GridTerminalSystem.GetBlocksOfType(cams); }\n");
