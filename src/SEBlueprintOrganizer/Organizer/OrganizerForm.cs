@@ -27,6 +27,7 @@ namespace SEBlueprintOrganizer
         readonly Dictionary<string, string> _dupStatus = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string, bool> _hasRecipe = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string, bool> _recipeDrift = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        readonly Dictionary<string, int> _recipeReview = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string, string> _latestStamp = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         // view state
@@ -136,6 +137,7 @@ namespace SEBlueprintOrganizer
                 if (_hasRecipe.ContainsKey(p.Code) && _latestStamp.ContainsKey(p.Code)) continue;
                 _hasRecipe[p.Code] = File.Exists(Recipes.PathFor(p));
                 _recipeDrift[p.Code] = RecipeApply.HasDrift(p.Folder);
+                _recipeReview[p.Code] = RecipeReview.NeedReviewCount(p.Folder);
                 try
                 {
                     var ps = P.Prepare(p.Code);
@@ -438,10 +440,47 @@ namespace SEBlueprintOrganizer
 
         internal bool HasRecipe(string code) { bool b; return code != null && _hasRecipe.TryGetValue(code, out b) && b; }
         internal bool RecipeDrift(string code) { bool b; return code != null && _recipeDrift.TryGetValue(code, out b) && b; }
+        internal int RecipeNeedReview(string code) { int n; return code != null && _recipeReview.TryGetValue(code, out n) ? n : 0; }
         internal string LatestStamp(string code) { string s; return code != null && _latestStamp.TryGetValue(code, out s) ? s : null; }
 
         /// <summary>Scan local projects in the background. Workshop scripts are skipped: they have no project source.</summary>
         internal void ScanOpenProjects(string what) { ScanProjects(S.Projects, what); }
+
+        internal void OpenRecipeReview(Project p)
+        {
+            if (p == null) return;
+            _btnReviewRecipe.Enabled = false;
+            Bg("Scanning recipe for review: " + p.Code, () =>
+            {
+                RecipeApply.ApplyProject(p, false, Progress);
+                return RecipeReview.Load(p.Folder, p.M, Progress);
+            }, state =>
+            {
+                _hasRecipe[p.Code] = File.Exists(Recipes.PathFor(p));
+                _recipeDrift[p.Code] = RecipeApply.HasDrift(p.Folder);
+                _recipeReview[p.Code] = state != null ? state.NeedReview : RecipeReview.NeedReviewCount(p.Folder);
+                RebuildSidebar();
+                using (var d = new RecipeReviewDialog(p.Folder, p.M, state))
+                {
+                    d.ShowDialog(this);
+                    if (d.Changed)
+                    {
+                        _recipeDrift[p.Code] = RecipeApply.HasDrift(p.Folder);
+                        _recipeReview[p.Code] = RecipeReview.NeedReviewCount(p.Folder);
+                        RebuildSidebar();
+                    }
+                }
+            });
+        }
+
+        internal void AcceptRecipeDrift(Project p)
+        {
+            if (p == null) return;
+            var msg = RecipeReview.AcceptDrift(p.Folder, p.M);
+            _recipeDrift[p.Code] = RecipeApply.HasDrift(p.Folder);
+            RebuildSidebar();
+            SetStatus(msg);
+        }
 
         internal void ScanProjects(IList<Project> projects, string what)
         {
@@ -465,6 +504,7 @@ namespace SEBlueprintOrganizer
                 {
                     _hasRecipe[p.Code] = File.Exists(Recipes.PathFor(p));
                     _recipeDrift[p.Code] = RecipeApply.HasDrift(p.Folder);
+                    _recipeReview[p.Code] = RecipeReview.NeedReviewCount(p.Folder);
                 }
                 RebuildSidebar();
                 SetStatus(msgs.Count == 1 ? msgs[0] : "Recipe scan finished for " + msgs.Count + " projects");
@@ -665,12 +705,18 @@ namespace SEBlueprintOrganizer
             _btnFindGrids.AccessibleName = "Find blueprints using the highlighted script";
             ptip.SetToolTip(_btnFindGrids, "Every PB in the library that runs the highlighted script, also untagged copies and older versions (matched by code), with the confidence. Then update all or some.");
             _btnFindGrids.Click += (o, e) => FindGrids(HighlightedScript());
+            _btnReviewRecipe = Theme.Button("Review recipe…");
+            _btnReviewRecipe.Margin = new Padding(0, 0, 0, 4);
+            _btnReviewRecipe.AccessibleName = "Review recipe";
+            ptip.SetToolTip(_btnReviewRecipe, "Show scanned recipe items, set required or optional, and clear a drift warning by accepting the current state.");
+            _btnReviewRecipe.Click += (o, e) => { var it = HighlightedScript(); var p = it == null || it.Code == null ? null : S.Find(it.Code); if (p != null) OpenRecipeReview(p); };
             _btnFindAll = Theme.Button("Find blueprints for all Workshop scripts…");
             _btnFindAll.Margin = new Padding(0);
             _btnFindAll.AccessibleName = "Find blueprints for all Workshop scripts";
             ptip.SetToolTip(_btnFindAll, "One pass over every blueprint and every subscribed Workshop script (cached fingerprints). The results open in one window grouped by script, exact and likely matches selected, to record the links or update the scripts. Suggests cleaning up copies and nested projections first when there are any.");
             _btnFindAll.Click += (o, e) => FindAllWorkshop();
-            _fbtns.Controls.Add(_btnFindGrids); _fbtns.Controls.Add(_btnFindAll);
+            _fbtns.Height = 108;
+            _fbtns.Controls.Add(_btnFindGrids); _fbtns.Controls.Add(_btnReviewRecipe); _fbtns.Controls.Add(_btnFindAll);
             // list-level Workshop actions live here (under Add project), not in a script's right-click menu
             _wsButtons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 74, Padding = new Padding(0, 6, 0, 0), WrapContents = false, FlowDirection = FlowDirection.TopDown, BackColor = Theme.Side };
             _btnWsTitles = Theme.Button("Update titles from Workshop");
@@ -828,6 +874,7 @@ namespace SEBlueprintOrganizer
             if (_btnCloseProject != null) _btnCloseProject.Enabled = picked.Count > 1 || (it != null && ((it.Code != null && S.Find(it.Code) != null) || it.Ws != null));   // v10: a Workshop script too
             if (_btnClearScripts != null) _btnClearScripts.Enabled = _view.TickedCount > 0;
             if (_btnFindGrids != null) _btnFindGrids.Enabled = it != null && !it.Header && (it.Code != null || it.Ws != null);
+            if (_btnReviewRecipe != null) _btnReviewRecipe.Enabled = it != null && !it.Header && it.Code != null && S.Find(it.Code) != null;
             UpdateWorkshopButtons();
         }
 
@@ -911,7 +958,7 @@ namespace SEBlueprintOrganizer
             if (p == null) { MessageBox.Show(this, "Click a script in the list on the right first (the highlighted one is the one removed).", "Remove from list", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
             if (!ProjectActions.Close(this, S, p)) return;
             Log.Info("Removed project " + p.Code);
-            _hasRecipe.Remove(p.Code); _recipeDrift.Remove(p.Code); _latestStamp.Remove(p.Code);
+            _hasRecipe.Remove(p.Code); _recipeDrift.Remove(p.Code); _recipeReview.Remove(p.Code); _latestStamp.Remove(p.Code);
             _view.SetScript(p.Code, false);
             Reload();
         }

@@ -43,6 +43,16 @@ namespace SEBlueprintOrganizer
   bpo recipe scan [<code>|--folder DIR] [--dry-run]
                                    scan a project's C# source and draft or merge recipe.json (hand-written recipes are left unchanged)
   bpo recipe drift [<code>]     report whether a project's code and recipe.json have drifted apart
+  bpo recipe review [<code>|--folder DIR]
+                                   list scanned items, required/optional decisions, and what still needs review
+  bpo recipe decide [<code>|--folder DIR] --item KEY --required|--optional|--exclude [--type T] [--group G]
+                                   save a user decision; it is kept across rescans
+  bpo recipe gone [<code>|--folder DIR] --item KEY --keep|--remove
+                                   keep or remove an item that disappeared from the code
+  bpo recipe accept [<code>|--folder DIR] --item KEY
+                                   write one accepted difference into a hand-written recipe.json
+  bpo recipe accept-drift [<code>|--folder DIR]
+                                   clear a drift warning by accepting the current code and recipe
   bpo help
 
 Codes come from each project's blueprint-organizer.json.
@@ -63,7 +73,7 @@ Exit codes: 0 ok, 1 error, 2 needs --pick/--all/--force (or --force to replace a
             public string Get(string f) { string v; return Flags.TryGetValue(f, out v) ? v : null; }
         }
 
-        static readonly HashSet<string> ValueFlags = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "--blueprint", "--pick", "--script", "--code", "--name", "--pb-tag", "--deploy", "--sections", "--since", "--sort", "--setup", "--app-folder", "--folder" };
+        static readonly HashSet<string> ValueFlags = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "--blueprint", "--pick", "--script", "--code", "--name", "--pb-tag", "--deploy", "--sections", "--since", "--sort", "--setup", "--app-folder", "--folder", "--item", "--type", "--group" };
 
         static Args Parse(IEnumerable<string> raw)
         {

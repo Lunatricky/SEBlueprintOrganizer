@@ -35,6 +35,12 @@ namespace SEBlueprintOrganizer.Core
         public string Note;
         public string File;
         public int Line;
+        /// <summary>required, optional, review, or excluded. Set by inference, then by a user decision.</summary>
+        public string Need;
+        public string NeedReason;
+        public string NeedFile;
+        public int NeedLine;
+        public bool UserDecided;
         public string Key
         {
             get
@@ -64,7 +70,8 @@ namespace SEBlueprintOrganizer.Core
     /// </summary>
     public static class RecipeScanner
     {
-        public const int Version = 3;
+        public const int Version = 8;
+        static readonly Dictionary<string, string> ScanTexts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         static readonly Dictionary<string, string> TypeMap = new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -125,6 +132,8 @@ namespace SEBlueprintOrganizer.Core
             var symbols = new Dictionary<string, string>(StringComparer.Ordinal);
             var numbers = new Dictionary<string, string>(StringComparer.Ordinal);
             var lists = new Dictionary<string, string>(StringComparer.Ordinal);
+            ScanTexts.Clear();
+            foreach (var f in stripped) ScanTexts[f.Path ?? ""] = f.Text ?? "";
             var methods = new List<MethodInfo>();
             foreach (var f in stripped)
             {
@@ -136,6 +145,7 @@ namespace SEBlueprintOrganizer.Core
             ResolveFieldRefs(stripped, symbols);
             ClassifyHelpers(methods);
             ClassifyKeepHelpers(methods);
+            ClassifyIniWrappers(methods);
             BindMethodParams(stripped, methods, symbols);
 
             var bag = new FindingBag();
@@ -149,6 +159,8 @@ namespace SEBlueprintOrganizer.Core
             FillDefaultsFromAssignedFields(bag, symbols);
             FinishIni(bag, methods, manifest, result);
             LateGroupReads(bag, symbols, lists);
+            DropEmptyFindings(bag);
+            DropWeakerTagTypes(bag);
             result.Findings = bag.Items;
             if (manifest != null && !string.IsNullOrWhiteSpace(manifest.PbTag ?? manifest.Code))
             {
@@ -161,6 +173,7 @@ namespace SEBlueprintOrganizer.Core
                 });
             }
             result.Findings = bag.Items;
+            RecipeInfer.Decide(result, stripped);
             return result;
         }
 
@@ -286,6 +299,8 @@ namespace SEBlueprintOrganizer.Core
             public List<Dictionary<string, string>> Bound;
         }
 
+        class GroupLookup { public string File; public int Line; public string Arg; }
+
         class FindingBag
         {
             public List<RecipeFinding> Items = new List<RecipeFinding>();
@@ -293,6 +308,7 @@ namespace SEBlueprintOrganizer.Core
             public List<IniRead> Ini = new List<IniRead>();
             public List<TagUse> Tags = new List<TagUse>();
             public HashSet<string> GroupVars = new HashSet<string>(StringComparer.Ordinal);
+            public List<GroupLookup> GroupLookups = new List<GroupLookup>();
             public HashSet<string> PrefixVars = new HashSet<string>(StringComparer.Ordinal);
             public HashSet<string> NameVars = new HashSet<string>(StringComparer.Ordinal);
             public HashSet<string> StorageSections = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -310,6 +326,7 @@ namespace SEBlueprintOrganizer.Core
             public string Section, Key, Default, File, AssignedTo;
             public int Line;
             public bool Written;
+            public bool Migration;
         }
 
         class TagUse
@@ -400,6 +417,36 @@ namespace SEBlueprintOrganizer.Core
                 m.SectionArg = 0;
                 m.KeyArg = 1;
                 m.DefaultArg = m.Params.Count - 1;
+            }
+        }
+
+        static void ClassifyIniWrappers(List<MethodInfo> methods)
+        {
+            for (int pass = 0; pass < 3; pass++)
+            {
+                foreach (var m in methods)
+                {
+                    if (m.Role != null || m.Body == null) continue;
+                    foreach (var inner in methods)
+                    {
+                        if (inner.Role != "iniRead" && inner.Role != "iniWrite") continue;
+                        var call = Regex.Match(m.Body, @"\b" + Regex.Escape(inner.Name) + @"\s*\(([^)]*)\)");
+                        if (!call.Success) continue;
+                        var args = SplitArgs(call.Groups[1].Value);
+                        int secArg = inner.SectionArg >= 0 && inner.SectionArg < args.Count ? ParamIndex(m, args[inner.SectionArg]) : -1;
+                        int keyArg = inner.KeyArg >= 0 && inner.KeyArg < args.Count ? ParamIndex(m, args[inner.KeyArg]) : -1;
+                        if (secArg < 0) continue;
+                        if (keyArg < 0 && inner.KeyArg >= 0 && inner.KeyArg < args.Count && args[inner.KeyArg].IndexOf('"') < 0) continue;
+                        m.Role = inner.Role;
+                        m.SectionArg = secArg;
+                        m.KeyArg = keyArg;
+                        m.DefaultArg = inner.DefaultArg >= 0 && inner.DefaultArg < args.Count ? ParamIndex(m, args[inner.DefaultArg]) : -1;
+                        m.SectionExpr = args[inner.SectionArg];
+                        m.KeyExpr = args[inner.KeyArg];
+                        if (inner.DefaultArg >= 0 && inner.DefaultArg < args.Count) m.DefaultExpr = args[inner.DefaultArg];
+                        break;
+                    }
+                }
             }
         }
 
@@ -534,7 +581,7 @@ namespace SEBlueprintOrganizer.Core
             {
                 var b = m.Body;
                 var get = Regex.Match(b, @"\.Get\s*\(\s*([^,]+),\s*([^)]+)\)");
-                if (get.Success)
+                if (get.Success && (ParamIndex(m, get.Groups[1].Value) >= 0 || ParamIndex(m, get.Groups[2].Value) >= 0))
                 {
                     m.Role = "iniRead";
                     m.SectionArg = ParamIndex(m, get.Groups[1].Value);
@@ -546,7 +593,7 @@ namespace SEBlueprintOrganizer.Core
                     continue;
                 }
                 var set = Regex.Match(b, @"\.Set\s*\(\s*([^,]+),\s*([^,]+),");
-                if (set.Success && b.IndexOf(".Get(", StringComparison.Ordinal) < 0)
+                if (set.Success && b.IndexOf(".Get(", StringComparison.Ordinal) < 0 && (ParamIndex(m, set.Groups[1].Value) >= 0 || ParamIndex(m, set.Groups[2].Value) >= 0))
                 {
                     m.Role = "iniWrite";
                     m.SectionArg = ParamIndex(m, set.Groups[1].Value);
@@ -572,7 +619,8 @@ namespace SEBlueprintOrganizer.Core
                     m.TagArg = m.Params.Count > 1 ? 1 : 0;
                     continue;
                 }
-                if (Regex.IsMatch(b, @"\bis\s+T\b|\bas\s+T\b") && b.IndexOf("<T>", StringComparison.Ordinal) >= 0)
+                // A generic type test is `block is T` or `block as T`. The `<T>` is on the method, not always in the body.
+                if (Regex.IsMatch(b, @"\bis\s+T\b|\bas\s+T\b"))
                     m.Role = "typeCheck";
             }
             foreach (var m in methods)
@@ -619,6 +667,17 @@ namespace SEBlueprintOrganizer.Core
                 if (lists.TryGetValue(m.Groups[1].Value, out imy))
                     AddType(bag, imy, file, LineOf(text, m.Index), "GetBlocksOfType(" + m.Groups[1].Value + ")");
             }
+            // A helper that fills a typed list collects that block type.
+            foreach (Match m in Regex.Matches(text, @"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*[,)]"))
+            {
+                string imy;
+                if (!lists.TryGetValue(m.Groups[2].Value, out imy)) continue;
+                var helper = methods.FirstOrDefault(x => x.Name == m.Groups[1].Value && x.File == file);
+                if (helper == null) helper = methods.FirstOrDefault(x => x.Name == m.Groups[1].Value);
+                if (helper == null || helper.Body == null) continue;
+                if (helper.Body.IndexOf(".Add(", StringComparison.Ordinal) < 0 && helper.Body.IndexOf("as T", StringComparison.Ordinal) < 0) continue;
+                AddType(bag, imy, file, LineOf(text, m.Index), m.Groups[1].Value + " fills " + m.Groups[2].Value);
+            }
             foreach (Match m in Regex.Matches(text, @"\b(?:as|is)\s+(IMy[A-Za-z0-9]+)"))
                 AddType(bag, m.Groups[1].Value, file, LineOf(text, m.Index), "type check " + m.Groups[1].Value);
             foreach (var helper in methods.Where(x => x.Role == "typeCheck"))
@@ -640,7 +699,7 @@ namespace SEBlueprintOrganizer.Core
                 var id = Regex.Match(expr, @"([A-Za-z_][A-Za-z0-9_]*)$");
                 if (id.Success) bag.GroupVars.Add(id.Groups[1].Value);
                 if (!string.IsNullOrEmpty(name)) bag.Add(Find("group", file, line, true, null, "GetBlockGroupWithName looks up group " + name, group: name));
-                else bag.Add(Find("group", file, line, false, "group name is not a constant", "GetBlockGroupWithName with an unresolved name"));
+                else bag.GroupLookups.Add(new GroupLookup { File = file, Line = line, Arg = expr });
             }
 
             // Prefix plus a parsed number: StartsWith(prefix + " ") and the rest is read as an integer.
@@ -699,7 +758,27 @@ namespace SEBlueprintOrganizer.Core
                 AddTag(bag, val, TypeNear(text, m.Index, lists) ?? "PB", file, LineOf(text, m.Index), false, false, true);
             }
             foreach (Match m in Regex.Matches(text, @"CustomName\s*\.\s*ToLower(?:Invariant)?\s*\(\s*\)\s*\.\s*Contains\s*\(\s*([^)]+)\)"))
-                AddTag(bag, Resolve(m.Groups[1].Value, symbols), TypeNear(text, m.Index, lists), file, LineOf(text, m.Index), true, false, false);
+            {
+                var id = Regex.Match(m.Groups[1].Value.Trim(), @"([A-Za-z_][A-Za-z0-9_]*)$");
+                if (id.Success) bag.NameVars.Add(id.Groups[1].Value);
+                AddTag(bag, Resolve(m.Groups[1].Value.Replace(".ToLower()", "").Replace(".ToLowerInvariant()", ""), symbols), TypeNear(text, m.Index, lists), file, LineOf(text, m.Index), true, false, false);
+            }
+            // A local copied from CustomName, then tested with IndexOf or Contains.
+            foreach (Match m in Regex.Matches(text, @"\b([A-Za-z_][A-Za-z0-9_]*)\s*\.\s*(?:Contains|IndexOf)\s*\(\s*([^,\)]+)"))
+            {
+                var local = m.Groups[1].Value;
+                if (local == "CustomName" || local == "CustomData") continue;
+                if (!AssignedFrom(text, local, "CustomName")) continue;
+                var id = Regex.Match(m.Groups[2].Value.Trim(), @"([A-Za-z_][A-Za-z0-9_]*)$");
+                if (id.Success) bag.NameVars.Add(id.Groups[1].Value);
+                var val = Resolve(m.Groups[2].Value, symbols);
+                if (val == null)
+                {
+                    var lit = Regex.Match(m.Groups[2].Value, "\"([^\"]+)\"");
+                    if (lit.Success) val = lit.Groups[1].Value;
+                }
+                AddTag(bag, val, TypeNear(text, m.Index, lists), file, LineOf(text, m.Index), true, false, false);
+            }
         }
 
         static void CollectHelperCalls(string text, string file, Dictionary<string, string> symbols, Dictionary<string, string> numbers, Dictionary<string, string> lists, List<MethodInfo> methods, FindingBag bag)
@@ -727,16 +806,20 @@ namespace SEBlueprintOrganizer.Core
                     if (helper.Role == "iniRead" || helper.Role == "iniWrite")
                     {
                         if (InsideHelperBody(methods, file, callAt, helper.Name)) continue;
-                        var secs = ValuesOf(helper.SectionArg >= 0 && helper.SectionArg < args.Count ? args[helper.SectionArg] : helper.SectionExpr, methods, file, callAt, symbols);
-                        var keys = ValuesOf(helper.KeyArg >= 0 && helper.KeyArg < args.Count ? args[helper.KeyArg] : helper.KeyExpr, methods, file, callAt, symbols);
+                        var secs = ValuesAt(helper.SectionArg >= 0 && helper.SectionArg < args.Count ? args[helper.SectionArg] : helper.SectionExpr, methods, file, callAt, symbols, 0);
+                        var keys = ValuesAt(helper.KeyArg >= 0 && helper.KeyArg < args.Count ? args[helper.KeyArg] : helper.KeyExpr, methods, file, callAt, symbols, 0);
                         string def = null;
                         if (helper.Role == "iniRead")
-                            def = helper.DefaultArg >= 0 ? (ArgResolved(args, helper.DefaultArg, symbols) ?? ArgNum(args, helper.DefaultArg, numbers) ?? ResolveBound(args[helper.DefaultArg], methods, file, callAt, symbols)) : (Resolve(helper.DefaultExpr, symbols) ?? ResolveNum(helper.DefaultExpr, numbers));
+                        {
+                            var defExpr = helper.DefaultArg >= 0 && helper.DefaultArg < args.Count ? args[helper.DefaultArg] : helper.DefaultExpr;
+                            def = ResolveDefault(defExpr, methods, file, callAt, symbols, numbers);
+                        }
                         if (secs.Count > 0 && keys.Count > 0)
                         {
+                            var secExpr = helper.SectionArg >= 0 && helper.SectionArg < args.Count ? args[helper.SectionArg] : helper.SectionExpr;
                             foreach (var sec in secs)
                                 foreach (var key in keys)
-                                    bag.Ini.Add(new IniRead { Section = sec, Key = key, Default = def, File = file, Line = line, Written = helper.Role == "iniWrite", AssignedTo = AssignedName(text, callAt) });
+                                    bag.Ini.Add(new IniRead { Section = sec, Key = key, Default = def, File = file, Line = line, Written = helper.Role == "iniWrite", AssignedTo = AssignedName(text, callAt), Migration = IsMigrationCall(text, callAt) || (secExpr ?? "").IndexOf("Legacy", StringComparison.OrdinalIgnoreCase) >= 0 });
                         }
                         else if (helper.Role == "iniRead" && args.Count > 0)
                             bag.Add(Find("customData", file, line, false, "INI helper call whose section or key could not be resolved", helper.Name + " call"));
@@ -785,7 +868,14 @@ namespace SEBlueprintOrganizer.Core
                             string imy;
                             if (lists.TryGetValue(id, out imy)) { typedHay = true; tagType = ShortType(imy); if (tagType != null) break; }
                         }
-                        AddTag(bag, tag, typedHay ? tagType : TypeNear(text, callAt, lists), file, line, name, helper.Role == "cdLine", helper.Role == "cdContains" || (cd && helper.Role != "cdLine"));
+                        var useType = typedHay ? tagType : TypeNear(text, callAt, lists);
+                        if (useType == "Cockpit" && text.IndexOf("IMyTextSurfaceProvider", StringComparison.Ordinal) >= 0)
+                        {
+                            var back = text.Substring(Math.Max(0, callAt - 900), Math.Min(900, callAt));
+                            int cast = back.LastIndexOf("as IMyCockpit", StringComparison.Ordinal);
+                            if (cast >= 0 && Regex.IsMatch(back.Substring(cast), @"!=\s*null[\s\S]{0,500}continue")) useType = "LCD";
+                        }
+                        AddTag(bag, tag, useType, file, line, name, helper.Role == "cdLine", helper.Role == "cdContains" || (cd && helper.Role != "cdLine"));
                     }
                 }
             }
@@ -810,14 +900,15 @@ namespace SEBlueprintOrganizer.Core
         {
             foreach (Match m in Regex.Matches(text, @"\.Get\s*\(\s*([^,]+),\s*([^)]+)\)\s*\.\s*(ToString|ToBoolean|ToDouble|ToInt32|ToInt64|ToSingle)\s*\(\s*([^)]*)\)"))
             {
-                var secs = ValuesOf(m.Groups[1].Value, methods, file, m.Index, symbols);
-                var keys = ValuesOf(m.Groups[2].Value, methods, file, m.Index, symbols);
-                var def = Resolve(m.Groups[4].Value, symbols) ?? ResolveBound(m.Groups[4].Value, methods, file, m.Index, symbols) ?? ResolveNum(m.Groups[4].Value, numbers);
+                if (InsideIniHelper(methods, file, m.Index)) continue;
+                var secs = ValuesAt(m.Groups[1].Value, methods, file, m.Index, symbols, 0);
+                var keys = ValuesAt(m.Groups[2].Value, methods, file, m.Index, symbols, 0);
+                var def = ResolveDefault(m.Groups[4].Value, methods, file, m.Index, symbols, numbers);
                 if (def == null && m.Groups[3].Value == "ToBoolean" && string.IsNullOrWhiteSpace(m.Groups[4].Value)) def = "False";
                 var assigned = AssignedName(text, m.Index);
                 foreach (var sec in secs)
                     foreach (var key in keys)
-                        bag.Ini.Add(new IniRead { Section = sec, Key = key, Default = def, File = file, Line = LineOf(text, m.Index), AssignedTo = assigned });
+                        bag.Ini.Add(new IniRead { Section = sec, Key = key, Default = def, File = file, Line = LineOf(text, m.Index), AssignedTo = assigned, Migration = IsMigrationCall(text, m.Index) || m.Groups[1].Value.IndexOf("Legacy", StringComparison.OrdinalIgnoreCase) >= 0 });
             }
             foreach (Match m in Regex.Matches(text, @"\.Set\s*\(\s*([^,]+),\s*([^,]+),"))
             {
@@ -829,7 +920,7 @@ namespace SEBlueprintOrganizer.Core
             foreach (Match m in Regex.Matches(text, @"\.Get\s*\(\s*([^,]+),\s*""([^""]+)""\s*\)"))
             {
                 var sec = Resolve(m.Groups[1].Value, symbols);
-                if (sec != null) bag.Ini.Add(new IniRead { Section = sec, Key = m.Groups[2].Value, File = file, Line = LineOf(text, m.Index) });
+                if (sec != null) bag.Ini.Add(new IniRead { Section = sec, Key = m.Groups[2].Value, File = file, Line = LineOf(text, m.Index), Migration = m.Groups[1].Value.IndexOf("Legacy", StringComparison.OrdinalIgnoreCase) >= 0 || IsMigrationCall(text, m.Index) });
             }
         }
 
@@ -847,11 +938,12 @@ namespace SEBlueprintOrganizer.Core
 
         static void CollectSubtype(string text, string file, Dictionary<string, string> lists, FindingBag bag)
         {
-            foreach (Match m in Regex.Matches(text, @"Subtype(?:Name|Id)[^\n;]{0,60}(?:Contains|IndexOf)\s*\(\s*""([^""]+)"""))
+            foreach (Match m in Regex.Matches(text, @"Subtype(?:Name|Id)[\s\S]{0,80}(?:Contains|IndexOf)\s*\(\s*""([^""]+)"""))
             {
                 var sub = m.Groups[1].Value;
                 var type = TypeNear(text, m.Index, lists);
                 int line = LineOf(text, m.Index);
+                if (type == null && Regex.IsMatch(text.Substring(Math.Max(0, m.Index - 200), Math.Min(200, m.Index)), @"IMyGasTank")) type = "Tank";
                 if (type == "Tank")
                     bag.Add(Find("block", file, line, true, null, "subtype containing " + sub, type: type, subtype: sub));
                 else
@@ -887,21 +979,46 @@ namespace SEBlueprintOrganizer.Core
             bag.Tags.Add(new TagUse { Value = val, Type = type, File = file, Line = line, Name = name, CdLine = cdLine, CdContains = cdContains });
         }
 
+        static string TypeOfNameReceiver(string text, int at, Dictionary<string, string> lists)
+        {
+            int start = Math.Max(0, at - 80);
+            var window = text.Substring(start, at - start);
+            var m = Regex.Match(window, @"([A-Za-z_][A-Za-z0-9_]*)\s*\.\s*$");
+            if (!m.Success) return null;
+            var recv = m.Groups[1].Value;
+            if (lists != null)
+            {
+                string imy;
+                if (lists.TryGetValue(recv, out imy)) return ShortType(imy);
+            }
+            // The nearest declaration of the receiver before this comparison.
+            var decl = Regex.Matches(text.Substring(0, at), @"\b(IMy[A-Za-z0-9]+)\s+" + Regex.Escape(recv) + @"\b");
+            if (decl.Count > 0) return ShortType(decl[decl.Count - 1].Groups[1].Value);
+            return null;
+        }
+
         static string TypeNear(string text, int at, Dictionary<string, string> lists)
         {
-            int start = Math.Max(0, at - 220);
-            var window = text.Substring(start, Math.Min(text.Length - start, 280));
-            var hits = Regex.Matches(window, @"\b(?:as|is)\s+(IMy[A-Za-z0-9]+)|<\s*(IMy[A-Za-z0-9]+)\s*>");
+            int start = Math.Max(0, at - 900);
+            // Prefer a type test before this call. A later branch, such as the next block type, is not this tag's type.
+            var before = text.Substring(start, at - start);
+            var hits = Regex.Matches(before, @"\b(?:as|is)\s+(IMy[A-Za-z0-9]+)|\(\s*(IMy[A-Za-z0-9]+)\s*\)|<\s*(IMy[A-Za-z0-9]+)\s*>");
             for (int i = hits.Count - 1; i >= 0; i--)
             {
-                var imy = hits[i].Groups[1].Success ? hits[i].Groups[1].Value : hits[i].Groups[2].Value;
+                // A type test that continues past non-matches does not describe the code after it.
+                int hitAt = start + hits[i].Index;
+                var afterHit = text.Substring(hitAt, Math.Min(400, at - hitAt));
+                // `if (x != null) { ... continue; }` means the code after that block is not this type.
+                // `if (x == null) continue;` means the code after it is this type.
+                if (Regex.IsMatch(afterHit, @"!=\s*null[\s\S]{0,240}continue")) continue;
+                var imy = hits[i].Groups[1].Success ? hits[i].Groups[1].Value : hits[i].Groups[2].Success ? hits[i].Groups[2].Value : hits[i].Groups[3].Value;
                 var s = ShortType(imy);
                 if (s != null) return s;
             }
             if (lists != null)
             {
                 foreach (var kv in lists)
-                    if (window.IndexOf(kv.Key, StringComparison.Ordinal) >= 0)
+                    if (before.IndexOf(kv.Key, StringComparison.Ordinal) >= 0)
                     {
                         var s = ShortType(kv.Value);
                         if (s != null) return s;
@@ -948,6 +1065,7 @@ namespace SEBlueprintOrganizer.Core
             foreach (var r in bag.Ini)
             {
                 if (string.IsNullOrEmpty(r.Section) || string.IsNullOrEmpty(r.Key)) continue;
+                if (r.Migration || LegacySection(bag, r.Section)) continue;
                 if (IsRuntime(r, bag))
                 {
                     if (!result.SkippedSections.Contains(r.Section, StringComparer.OrdinalIgnoreCase)) result.SkippedSections.Add(r.Section);
@@ -971,11 +1089,12 @@ namespace SEBlueprintOrganizer.Core
                 bool anyDefault = false;
                 foreach (var k in kv.Value)
                 {
-                    if (k.Default != null) { lines.Add(k.Key + "=" + k.Default); anyDefault = true; }
-                    else lines.Add(k.Key + "=");
+                    if (string.IsNullOrEmpty(k.Default)) continue;
+                    lines.Add(k.Key + "=" + k.Default);
+                    anyDefault = true;
                 }
                 var first = kv.Value[0];
-                bool confident = owned && anyDefault;
+                bool confident = owned && anyDefault && lines.Count > 0;
                 string why = null;
                 if (!owned) { confident = false; why = "section [" + kv.Key + "] is read but not listed in the project manifest customData"; }
                 else if (!anyDefault) { confident = false; why = "section [" + kv.Key + "] has keys the scanner could not give defaults for"; }
@@ -987,13 +1106,13 @@ namespace SEBlueprintOrganizer.Core
                 foreach (var k in kv.Value)
                 {
                     if (k.Default == null || k.AssignedTo == null) continue;
-                    if ((bag.GroupVars.Contains(k.AssignedTo) || UsedAsGroupArg(bag, k.AssignedTo)) && !k.Default.StartsWith("["))
+                    if ((bag.GroupVars.Contains(k.AssignedTo) || UsedAsGroupArg(bag, k.AssignedTo) || GroupLookupUses(bag, k.AssignedTo)) && !k.Default.StartsWith("["))
                         bag.Add(Find("group", k.File, k.Line, true, null, "INI default used as a group name: " + k.Default, group: k.Default));
                     if (bag.PrefixVars.Contains(k.AssignedTo) && !k.Default.StartsWith("["))
                         bag.Add(Find("group", k.File, k.Line, true, null, "INI default used as a numbered group prefix: " + k.Default, group: k.Default + " 1"));
                     if (k.Default.StartsWith("[") && k.Default.EndsWith("]") && (bag.NameVars.Contains(k.AssignedTo) || UsedInNameTest(bag, k.AssignedTo))
                         && !bag.Tags.Any(t => string.Equals(t.Value, k.Default, StringComparison.OrdinalIgnoreCase) && t.Type != null))
-                        AddTag(bag, k.Default, TypeOfNameVar(bag, k.AssignedTo), k.File, k.Line, true, false, false);
+                        AddTag(bag, k.Default, LcdIfSurfaceTag(bag, TypeOfNameVar(bag, k.AssignedTo)), k.File, k.Line, true, false, false);
                 }
             }
             FinishTags(bag);
@@ -1056,6 +1175,78 @@ namespace SEBlueprintOrganizer.Core
             }
         }
 
+        static bool GroupLookupUses(FindingBag bag, string assigned)
+        {
+            if (string.IsNullOrEmpty(assigned) || bag.GroupLookups.Count == 0) return false;
+            var names = new HashSet<string>(StringComparer.Ordinal) { assigned };
+            foreach (var src in bag.Sources)
+            {
+                foreach (Match p in Regex.Matches(src.Text ?? "", @"\b([A-Za-z_][A-Za-z0-9_]*)\s*(?:=>|\{\s*get\s*\{\s*return)\s*" + Regex.Escape(assigned) + @"\b"))
+                    names.Add(p.Groups[1].Value);
+            }
+            foreach (var g in bag.GroupLookups)
+            {
+                var arg = g.Arg ?? "";
+                foreach (var n in names)
+                    if (arg == n || arg.EndsWith("." + n, StringComparison.Ordinal)) return true;
+            }
+            // The lookup argument is a parameter, and a caller passes one of those names.
+            var all = string.Join("\n", bag.Sources.Select(s => s.Text ?? ""));
+            foreach (var g in bag.GroupLookups)
+            {
+                var id = Regex.Match(g.Arg ?? "", @"([A-Za-z_][A-Za-z0-9_]*)$");
+                if (!id.Success) continue;
+                foreach (var n in names)
+                    if (Regex.IsMatch(all, @"\.\s*" + Regex.Escape(n) + @"\b") && Regex.IsMatch(all, @"\b" + Regex.Escape(id.Groups[1].Value) + @"\b"))
+                        return names.Contains(n) && Regex.IsMatch(all, n);
+            }
+            return false;
+        }
+
+        static string LcdIfSurfaceTag(FindingBag bag, string type)
+        {
+            if (type != "Cockpit") return type;
+            foreach (var src in bag.Sources)
+            {
+                var text = src.Text ?? "";
+                if (text.IndexOf("IMyTextSurfaceProvider", StringComparison.Ordinal) < 0) continue;
+                if (Regex.IsMatch(text, @"as\s+IMyCockpit[\s\S]{0,200}!=\s*null[\s\S]{0,500}continue")) return "LCD";
+            }
+            return type;
+        }
+
+        static void DropWeakerTagTypes(FindingBag bag)
+        {
+            // The same tag can be attached to a nearby type and to the type actually tested. Keep the tested type.
+            foreach (var f in bag.Items.Where(x => x.Kind == "tag" && string.IsNullOrEmpty(x.Type)))
+            {
+                foreach (var src in bag.Sources)
+                {
+                    var text = src.Text ?? "";
+                    int at = text.IndexOf(f.Tag ?? "___", StringComparison.OrdinalIgnoreCase);
+                    if (at < 0) continue;
+                    if (text.IndexOf("IMyTextSurfaceProvider", StringComparison.Ordinal) >= 0 && text.IndexOf("CustomName", StringComparison.Ordinal) >= 0)
+                    { f.Type = "LCD"; break; }
+                }
+            }
+            var typed = new HashSet<string>(bag.Items.Where(f => f.Kind == "tag" && !string.IsNullOrEmpty(f.Type) && f.Type != "Cockpit").Select(f => f.Tag ?? ""), StringComparer.OrdinalIgnoreCase);
+            bag.Items.RemoveAll(f => f.Kind == "tag" && f.Type == "Cockpit" && typed.Contains(f.Tag ?? ""));
+        }
+
+        static void DropEmptyFindings(FindingBag bag)
+        {
+            bag.Items.RemoveAll(f =>
+            {
+                if (f.Kind == "group" && string.IsNullOrWhiteSpace(f.Group)) return true;
+                if (f.Kind == "name" && string.IsNullOrWhiteSpace(f.Name)) return true;
+                if (f.Kind == "customData" && string.IsNullOrWhiteSpace(f.Section)) return true;
+                if (f.Kind == "tag" && string.IsNullOrWhiteSpace(f.Tag)) return true;
+                if (f.Kind == "tag" && f.Tag != null && f.Tag.Trim().Length < 2) return true;
+                if (f.Kind == "tag" && f.Tag != null && f.Tag.IndexOf('[') < 0 && f.Tag.IndexOf('-') < 0 && f.Tag.IndexOf('_') < 0) return true;
+                return false;
+            });
+        }
+
         static bool UsedAsGroupArg(FindingBag bag, string name)
         {
             if (string.IsNullOrEmpty(name)) return false;
@@ -1070,6 +1261,11 @@ namespace SEBlueprintOrganizer.Core
             foreach (var f in bag.Sources)
             {
                 var text = f.Text ?? "";
+                foreach (Match use in Regex.Matches(text, @"\b(?:Has|Contains|IndexOf)\s*\([^)]*" + Regex.Escape(name)))
+                {
+                    var t = TypeNear(text, use.Index, null);
+                    if (t != null) return t;
+                }
                 int at = text.IndexOf(name, StringComparison.Ordinal);
                 while (at >= 0)
                 {
@@ -1088,9 +1284,29 @@ namespace SEBlueprintOrganizer.Core
         static bool UsedInNameTest(FindingBag bag, string name)
         {
             if (string.IsNullOrEmpty(name)) return false;
-            foreach (var f in bag.Sources)
-                if (Regex.IsMatch(f.Text ?? "", @"CustomName[^\n]{0,40}" + Regex.Escape(name))) return true;
+            foreach (var n in NamesFor(bag, name))
+            {
+                foreach (var f in bag.Sources)
+                {
+                    if (Regex.IsMatch(f.Text ?? "", @"CustomName[^\n]{0,40}" + Regex.Escape(n))) return true;
+                    if (Regex.IsMatch(f.Text ?? "", @"\b(?:Has|Contains|IndexOf)\s*\([^)]*" + Regex.Escape(n))) return true;
+                }
+            }
             return false;
+        }
+
+        static List<string> NamesFor(FindingBag bag, string assigned)
+        {
+            var names = new List<string> { assigned };
+            foreach (var src in bag.Sources)
+                foreach (Match p in Regex.Matches(src.Text ?? "", @"\b([A-Za-z_][A-Za-z0-9_]*)\s*(?:=>|\{\s*get\s*\{\s*return)\s*" + Regex.Escape(assigned) + @"\b"))
+                    if (!names.Contains(p.Groups[1].Value)) names.Add(p.Groups[1].Value);
+            // A field copied from that property is the same tag.
+            var all = string.Join("\n", bag.Sources.Select(s => s.Text ?? ""));
+            foreach (var n in names.ToList())
+                foreach (Match c in Regex.Matches(all, @"\b([A-Za-z_][A-Za-z0-9_]*)\s*=\s*[A-Za-z_][A-Za-z0-9_]*\." + Regex.Escape(n) + @"\b"))
+                    if (!names.Contains(c.Groups[1].Value)) names.Add(c.Groups[1].Value);
+            return names;
         }
 
         static bool AssignedFrom(string text, string local, string member)
@@ -1153,6 +1369,148 @@ namespace SEBlueprintOrganizer.Core
             return false;
         }
 
+        static bool InsideIniHelper(List<MethodInfo> methods, string file, int at)
+        {
+            foreach (var m in methods)
+            {
+                if (m.File != file || (m.Role != "iniRead" && m.Role != "iniWrite")) continue;
+                if (at > m.BodyAt && at < m.BodyEnd) return true;
+            }
+            return false;
+        }
+
+        static bool ReadLineMentionsKey(FindingBag bag, IniRead r)
+        {
+            foreach (var src in bag.Sources)
+            {
+                var path = src.Path ?? "";
+                if (!string.Equals(path, r.File, StringComparison.OrdinalIgnoreCase) && !path.EndsWith(r.File ?? "", StringComparison.OrdinalIgnoreCase) && !(r.File ?? "").EndsWith(path, StringComparison.OrdinalIgnoreCase)) continue;
+                var lines = (src.Text ?? "").Split('\n');
+                if (r.Line <= 0 || r.Line > lines.Length) return true;
+                var line = lines[r.Line - 1];
+                if (line.IndexOf(r.Key ?? "", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+                return line.IndexOf(r.Section ?? "___", StringComparison.OrdinalIgnoreCase) >= 0 || Regex.IsMatch(line, @"Ini[A-Z]\w*\s*\(|\.Get\s*\(|\.Set\s*\(");
+            }
+            return true;
+        }
+
+        static bool ReadLineIsLegacy(FindingBag bag, IniRead r)
+        {
+            foreach (var src in bag.Sources)
+            {
+                var path = src.Path ?? "";
+                if (!string.Equals(path, r.File, StringComparison.OrdinalIgnoreCase) && !path.EndsWith(r.File ?? "", StringComparison.OrdinalIgnoreCase) && !(r.File ?? "").EndsWith(path, StringComparison.OrdinalIgnoreCase)) continue;
+                var lines = (src.Text ?? "").Split('\n');
+                if (r.Line <= 0 || r.Line > lines.Length) return false;
+                return lines[r.Line - 1].IndexOf("Legacy", StringComparison.OrdinalIgnoreCase) >= 0;
+            }
+            return false;
+        }
+
+        static bool LegacySection(FindingBag bag, string section)
+        {
+            if (string.IsNullOrEmpty(section)) return false;
+            bool legacy = false, normal = false;
+            foreach (var src in bag.Sources)
+            {
+                foreach (Match m in Regex.Matches(src.Text ?? "", @"const\s+string\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*""([^""]*)"""))
+                {
+                    if (!string.Equals(m.Groups[2].Value, section, StringComparison.Ordinal)) continue;
+                    if (m.Groups[1].Value.IndexOf("Legacy", StringComparison.OrdinalIgnoreCase) >= 0) legacy = true;
+                    else normal = true;
+                }
+            }
+            return legacy && !normal;
+        }
+
+        static string FileText(List<MethodInfo> methods, string file)
+        {
+            string text;
+            return ScanTexts.TryGetValue(file ?? "", out text) ? text : "";
+        }
+
+        static bool IsMigrationCall(string text, int at)
+        {
+            int start = text.LastIndexOf('\n', Math.Max(0, at - 1));
+            var line = text.Substring(start + 1, Math.Min(text.Length, at + 80) - start - 1);
+            return Regex.IsMatch(line, @"LegacySec|LegacyTag|migrateLegacy", RegexOptions.IgnoreCase);
+        }
+
+        static string ResolveDefault(string expr, List<MethodInfo> methods, string file, int at, Dictionary<string, string> symbols, Dictionary<string, string> numbers)
+        {
+            expr = (expr ?? "").Trim();
+            if (expr.Length == 0) return null;
+            var direct = Resolve(expr, symbols) ?? ResolveNum(expr, numbers);
+            if (direct != null) return direct;
+            var vals = ValuesAt(expr, methods, file, at, symbols, 0);
+            if (vals.Count == 1)
+            {
+                var v = Resolve(vals[0], symbols) ?? ResolveNum(vals[0], numbers) ?? vals[0];
+                if (!string.IsNullOrEmpty(v) && !Regex.IsMatch(v, @"^[A-Za-z_][A-Za-z0-9_]*$")) return v;
+                var again = Resolve(v, symbols) ?? ResolveNum(v, numbers);
+                if (again != null) return again;
+            }
+            return null;
+        }
+
+        static List<string> ValuesAt(string expr, List<MethodInfo> methods, string file, int at, Dictionary<string, string> symbols, int depth)
+        {
+            var found = new List<string>();
+            var one = Resolve(expr, symbols);
+            if (one != null) { found.Add(one); return found; }
+            if (depth > 6) return found;
+            var id = LastId((expr ?? "").Trim());
+            if (string.IsNullOrEmpty(id)) return found;
+            foreach (var m in methods)
+            {
+                if (m.File != file || m.Body == null || at < m.BodyAt || at > m.BodyEnd) continue;
+                int pi = m.Params.IndexOf(id);
+                if (pi < 0) continue;
+                foreach (var site in CallSites(methods, m))
+                {
+                    if (pi >= site.Args.Count) continue;
+                    var siteText = FileText(methods, site.File);
+                    int lineStart = string.IsNullOrEmpty(siteText) ? 0 : siteText.LastIndexOf('\n', Math.Max(0, Math.Min(site.At, siteText.Length - 1)));
+                    var siteLine = string.IsNullOrEmpty(siteText) ? "" : siteText.Substring(lineStart + 1, Math.Min(siteText.Length, lineStart + 120) - lineStart - 1);
+                    if (Regex.IsMatch(siteLine, @"LegacySec|LegacyTag|migrateLegacy", RegexOptions.IgnoreCase)) continue;
+                    if ((site.Args[pi] ?? "").IndexOf("Legacy", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                    foreach (var v in ValuesAt(site.Args[pi], methods, site.File, site.At, symbols, depth + 1))
+                        if (!found.Contains(v)) found.Add(v);
+                }
+            }
+            return found;
+        }
+
+        class CallSite { public string File; public int At; public List<string> Args; }
+
+        static List<CallSite> CallSites(List<MethodInfo> methods, MethodInfo target)
+        {
+            var list = new List<CallSite>();
+            foreach (var m in methods)
+            {
+                if (m.Body == null) continue;
+                int search = 0;
+                var text = m.Body;
+                while (search < text.Length)
+                {
+                    int at = text.IndexOf(target.Name, search, StringComparison.Ordinal);
+                    if (at < 0) break;
+                    search = at + target.Name.Length;
+                    if (at > 0 && (char.IsLetterOrDigit(text[at - 1]) || text[at - 1] == '_')) continue;
+                    int p = search;
+                    while (p < text.Length && char.IsWhiteSpace(text[p])) p++;
+                    if (p >= text.Length || text[p] != '(') continue;
+                    var args = ReadCallArgs(text, p);
+                    if (args == null) continue;
+                    var fileText = FileText(methods, m.File);
+                    int fileAt = string.IsNullOrEmpty(fileText) ? m.BodyAt + at : fileText.IndexOf(text.Substring(at, Math.Min(40, text.Length - at)), Math.Max(0, m.BodyAt), StringComparison.Ordinal);
+                    if (fileAt < 0) fileAt = m.BodyAt + at;
+                    list.Add(new CallSite { File = m.File, At = fileAt, Args = args });
+                }
+            }
+            return list;
+        }
+
         static List<string> ValuesOf(string expr, List<MethodInfo> methods, string file, int at, Dictionary<string, string> symbols)
         {
             var one = Resolve(expr, symbols);
@@ -1198,7 +1556,7 @@ namespace SEBlueprintOrganizer.Core
             {
                 var name = Resolve(expr, symbols);
                 int line = LineOf(text, index);
-                var type = TypeNear(text, index, lists);
+                var type = TypeOfNameReceiver(text, index, lists) ?? TypeNear(text, index, lists);
                 if (name == null) bag.Add(Find("name", file, line, false, "exact block name is not a constant", "exact name comparison with an unresolved name", type: type));
                 else bag.Add(Find("name", file, line, true, null, "exact name " + name, type: type, name: name));
             };
