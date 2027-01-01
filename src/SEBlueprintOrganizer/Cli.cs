@@ -40,6 +40,9 @@ namespace SEBlueprintOrganizer
                                    manifest, the log and the data files (into data\ next to the exe). --dry-run only
                                    counts. --app-folder also migrates the data files of another copy of the app.
                                    Safe to run twice.
+  bpo recipe scan [<code>|--folder DIR] [--dry-run]
+                                   scan a project's C# source and draft or merge recipe.json (hand-written recipes are left unchanged)
+  bpo recipe drift [<code>]     report whether a project's code and recipe.json have drifted apart
   bpo help
 
 Codes come from each project's blueprint-organizer.json.
@@ -60,7 +63,7 @@ Exit codes: 0 ok, 1 error, 2 needs --pick/--all/--force (or --force to replace a
             public string Get(string f) { string v; return Flags.TryGetValue(f, out v) ? v : null; }
         }
 
-        static readonly HashSet<string> ValueFlags = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "--blueprint", "--pick", "--script", "--code", "--name", "--pb-tag", "--deploy", "--sections", "--since", "--sort", "--setup", "--app-folder" };
+        static readonly HashSet<string> ValueFlags = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "--blueprint", "--pick", "--script", "--code", "--name", "--pb-tag", "--deploy", "--sections", "--since", "--sort", "--setup", "--app-folder", "--folder" };
 
         static Args Parse(IEnumerable<string> raw)
         {
@@ -124,6 +127,7 @@ Exit codes: 0 ok, 1 error, 2 needs --pick/--all/--force (or --force to replace a
                     case "copy": return CopyCmd(p, a);
                     case "watch": return Watch(s, p, a);
                     case "roundtrip": return RoundTrip(p, a);
+                    case "recipe": return RecipeCmd(s, a);
                     default:
                         {
                             bool handled;
@@ -237,6 +241,8 @@ Exit codes: 0 ok, 1 error, 2 needs --pick/--all/--force (or --force to replace a
                         var p = s.AddProject(folder, out error);
                         if (p == null) { Console.Error.WriteLine(error); return 1; }
                         Console.WriteLine("Opened " + p.Code + " · " + p.Name + (p.DeployExists ? "" : "   (no deploy at " + p.DeployPath + " yet)"));
+                        var scan = RecipeApply.ApplyProject(p, false, msg => Console.Error.WriteLine(msg));
+                        if (scan != null && scan.Message != null) Console.WriteLine(scan.Message);
                         return 0;
                     }
                 default:
