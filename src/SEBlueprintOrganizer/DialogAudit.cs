@@ -62,8 +62,82 @@ namespace SEBlueprintOrganizer
                 var lines = HeadLayout.Lines(bar).Count;
                 bad += CheckRow(tab + " (narrow window, " + lines + (lines == 1 ? " line)" : " lines)"), bar);
             }
+            // phase 01: the library head is layout panels; the search row keeps 8 px to Rescan library and 12 px under the head
+            f.ShowTab("lib");
+            f.Size = new Size(2400, 900);
+            f.PerformLayout();
+            CallPlaceLibrarySearch(f);
+            rows++;
+            bad += CheckLibraryHead(f, "library (wide)");
+            f.Size = new Size(1000, 600);
+            f.PerformLayout();
+            CallPlaceLibrarySearch(f);
+            rows++;
+            bad += CheckLibraryHead(f, "library (narrow window)");
             Console.WriteLine(rows + " head rows checked, " + bad + " break the head-row rule");
             return bad;
+        }
+
+        static void CallPlaceLibrarySearch(OrganizerForm f)
+        {
+            var m = typeof(OrganizerForm).GetMethod("PlaceLibrarySearch", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            if (m != null) m.Invoke(f, null);
+            f.PerformLayout();
+        }
+
+        static int CheckLibraryHead(OrganizerForm f, string name)
+        {
+            var problems = new List<string>();
+            var head = Field(f, "_libHead") as Control;
+            var grid = Field(f, "_grid") as Control;
+            var search = Field(f, "_searchBox") as Control;
+            var rescan = Field(f, "_btnRescanLibrary") as Control;
+            var scriptBar = Field(f, "_scriptBar") as Control;
+            if (head == null || grid == null || search == null || rescan == null) { Console.WriteLine("FAIL  head row " + name + ": library head controls not found"); return 1; }
+            foreach (Control c in Descendants(head))
+            {
+                if (c.Left < 0 || c.Top < 0) problems.Add(c.GetType().Name + " has a negative position");
+            }
+            var lowest = 0;
+            var getState = typeof(Control).GetMethod("GetState", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            foreach (Control c in head.Controls)
+            {
+                var shown = getState != null ? OwnVisible(c) : !(c == scriptBar && scriptBar != null && c.Top == 0 && head.Controls.Count > 0 && head.Controls[0].Top == 0 && c != head.Controls[0]);
+                if (!shown) continue;
+                if (c.Bottom > lowest) lowest = c.Bottom;
+            }
+            var innerGap = grid.Top - (head.Top + lowest);
+            if (innerGap < UiLayout.ButtonGap) problems.Add("gap under the head is " + innerGap + " px (minimum " + UiLayout.ButtonGap + ")");
+            if (head.Padding.Bottom < UiLayout.ButtonGap) problems.Add("head padding under the controls is " + head.Padding.Bottom + " px (minimum " + UiLayout.ButtonGap + ")");
+            var searchMid = search.Top + search.Height / 2.0;
+            var rescanMid = rescan.Top + rescan.Height / 2.0;
+            if (Math.Abs(searchMid - rescanMid) > 2) problems.Add("search box and Rescan library are not on the same row");
+            var hgap = rescan.Left - search.Right;
+            if (hgap < UiLayout.ControlGap) problems.Add("search box and Rescan library are " + hgap + " px apart (minimum " + UiLayout.ControlGap + ")");
+            var bar = scriptBar as FlowLayoutPanel;
+            if (bar != null && OwnVisible(bar)) problems.AddRange(RowProblems(bar));
+            Console.WriteLine((problems.Count == 0 ? "ok    " : "FAIL  ") + "head row " + name + ": gap under head " + innerGap + " px, search-rescan " + hgap + " px"
+                + (problems.Count == 0 ? "" : "\n        " + string.Join("; ", problems)));
+            return problems.Count == 0 ? 0 : 1;
+        }
+
+        static List<string> RowProblems(FlowLayoutPanel bar)
+        {
+            var problems = new List<string>();
+            var lines = HeadLayout.Lines(bar);
+            for (int li = 0; li < lines.Count; li++)
+            {
+                var line = lines[li];
+                var buttons = line.Where(c => c is Button).ToList();
+                if (buttons.Count == 0) continue;
+                var top = buttons[0].Top; var h = buttons[0].Height;
+                foreach (var b in buttons)
+                {
+                    if (b.Top != top) problems.Add("button '" + b.Text + "' top " + b.Top + " differs from " + top);
+                    if (b.Height != h) problems.Add("button '" + b.Text + "' height " + b.Height + " differs from " + h);
+                }
+            }
+            return problems;
         }
 
         static FlowLayoutPanel HeadBarOf(OrganizerForm f, string tab)
@@ -703,7 +777,6 @@ namespace SEBlueprintOrganizer
                 var button = Descendants(f).OfType<Button>().FirstOrDefault(b => b.AccessibleName == "Guided cleanup");
                 if (button == null) fail("the main window has no Guided cleanup button");
                 else if ((button.Text ?? "").IndexOf("tick", StringComparison.OrdinalIgnoreCase) >= 0) fail("the Guided cleanup button says tick");
-                else if (button.Parent == null || button.Parent.Controls.IndexOf(button) != 0) fail("Guided cleanup is not the first item on the left");
                 else
                 {
                     var tabs = Field(f, "_tabButtons") as System.Collections.IDictionary;
@@ -712,14 +785,17 @@ namespace SEBlueprintOrganizer
                     var projections = tabs == null ? null : tabs["proj"] as Button;
                     var history = tabs == null ? null : tabs["hist"] as Button;
                     var publish = tabs == null ? null : tabs["work"] as Button;
-                    if (library == null || library.Parent != button.Parent || button.Parent.Controls.IndexOf(library) != 1 || library.Left < button.Right)
-                        fail("Library does not follow Guided cleanup");
-                    else if (duplicates == null || projections == null || history == null || publish == null
-                        || button.Parent.Controls.IndexOf(duplicates) != 2
-                        || button.Parent.Controls.IndexOf(projections) != 3
-                        || button.Parent.Controls.IndexOf(history) != 4
-                        || button.Parent.Controls.IndexOf(publish) != 5)
-                        fail("the tabs are not Library, Duplicates, Projections, History, Publish");
+                    if (library != null && button.Parent == library.Parent) fail("Guided cleanup is still a nav item");
+                    if (library == null || duplicates == null || projections == null || history == null || publish == null
+                        || library.Parent == null
+                        || library.Parent.Controls.IndexOf(library) != 0
+                        || library.Parent.Controls.IndexOf(duplicates) != 1
+                        || library.Parent.Controls.IndexOf(projections) != 2
+                        || library.Parent.Controls.IndexOf(history) != 3
+                        || library.Parent.Controls.IndexOf(publish) != 4)
+                        fail("the nav items are not Library, Duplicates, Projections, History, Publish");
+                    var toolsBody = Field(f, "_toolsBody") as Control;
+                    if (toolsBody == null || !Descendants(toolsBody).Contains(button)) fail("Guided cleanup is not in the Tools group");
                 }
                 bool tools = false;
                 if (f.MainMenuStrip != null)

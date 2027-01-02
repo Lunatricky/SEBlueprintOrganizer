@@ -454,13 +454,13 @@ if (-not (Test-Path "$nestDir\bp.sbc")) {
   $bomblet9 = & $grid9 'MyObjectBuilder_CubeGrid' 'Bomblet' ((& $blk9 'MyObjectBuilder_CubeBlock' 'SmallBlockArmorBlock' 0) + (& $blk9 'MyObjectBuilder_CubeBlock' 'SmallBlockArmorBlock' 1))
   $missile9 = & $grid9 'MyObjectBuilder_CubeGrid' 'Missile' ((& $blk9 'MyObjectBuilder_CubeBlock' 'SmallBlockArmorBlock' 0) + (& $proj9 'Inner printer' 1 $bomblet9))
   $carrier9 = & $grid9 'CubeGrid' 'Carrier' ((& $blk9 'MyObjectBuilder_CubeBlock' 'LargeBlockArmorBlock' 0) + (& $proj9 'Printer' 2 $missile9))
-  $xml9 = "<?xml version=`"1.0`"?>`n<Definitions xmlns:xsd=`"http://www.w3.org/2001/XMLSchema`" xmlns:xsi=`"http://www.w3.org/2001/XMLSchema-instance`"><ShipBlueprints><ShipBlueprint xsi:type=`"MyObjectBuilder_ShipBlueprintDefinition`"><Id Type=`"MyObjectBuilder_ShipBlueprintDefinition`" Subtype=`"Carrier`" /><DisplayName>Morto</DisplayName><CubeGrids>$carrier9</CubeGrids></ShipBlueprint></ShipBlueprints></Definitions>"
+  $xml9 = "<?xml version=`"1.0`"?>`n<Definitions xmlns:xsd=`"http://www.w3.org/2001/XMLSchema`" xmlns:xsi=`"http://www.w3.org/2001/XMLSchema-instance`"><ShipBlueprints><ShipBlueprint xsi:type=`"MyObjectBuilder_ShipBlueprintDefinition`"><Id Type=`"MyObjectBuilder_ShipBlueprintDefinition`" Subtype=`"Carrier`" /><DisplayName>SampleShip</DisplayName><CubeGrids>$carrier9</CubeGrids></ShipBlueprint></ShipBlueprints></Definitions>"
   [IO.File]::WriteAllText("$nestDir\bp.sbc", $xml9, (New-Object Text.UTF8Encoding $false))
   Call $f 'RefreshIndex' @(); Pump 6000; Call $f 'Reload' @(); Pump 1500
 }
 # 5. Projections tab
 $pt = (Get $f '_tabButtons')['proj']
-V8Check 'Projections tab button exists, right after Duplicates' (($pt -ne $null) -and ($pt.Text -match 'Projections') -and ($pt.Parent.Controls.GetChildIndex($pt) -eq $pt.Parent.Controls.GetChildIndex((Get $f '_tabButtons')['dup']) + 1 -or $pt.Parent.Controls.GetChildIndex($pt) -eq $pt.Parent.Controls.GetChildIndex((Get $f '_tabButtons')['dup']) - 1))
+V8Check 'Projections nav item exists, right after Duplicates' (($pt -ne $null) -and ($pt.Text -match 'Projections') -and ($pt.Parent.Controls.GetChildIndex($pt) -eq $pt.Parent.Controls.GetChildIndex((Get $f '_tabButtons')['dup']) + 1 -or $pt.Parent.Controls.GetChildIndex($pt) -eq $pt.Parent.Controls.GetChildIndex((Get $f '_tabButtons')['dup']) - 1))
 Call $f 'ShowTab' @('proj'); Pump 1500; Shot $f '66-projections-tab'
 $pg = (Get $f '_projGrid').psobject.BaseObject
 V8Check 'Projections grid has check box, name, folder, count, blocks, size, file size, changed columns' ($pg.Columns['tick'] -and $pg.Columns['name'] -and $pg.Columns['count'] -and $pg.Columns['size'])
@@ -582,13 +582,14 @@ $libGrid = (Get $f '_grid').psobject.BaseObject
 $sbox = (Get $f '_searchBox').psobject.BaseObject
 $tree = (Get $f '_folders').psobject.BaseObject
 $hint = $null; foreach ($c in $tree.Parent.Controls) { if ($c -is [System.Windows.Forms.Label] -and $c.Text -like 'Click a folder to list it*') { $hint = $c } }
+$foldersHead = (Get $f '_foldersHead').psobject.BaseObject
 V10Check 'item 7: the search box is in the same panel as the folder tree' ($sbox.Parent.Parent -eq $tree.Parent)
 V10Check 'item 7: it is above the folder tree' ((ScreenRect $sbox).Bottom -le (ScreenRect $tree).Top)
-V10Check 'item 7: it is under the explanation text' ($hint -ne $null -and (ScreenRect $sbox).Top -ge (ScreenRect $hint).Bottom)
+V10Check 'item 7: the folder hint is gone; the Folders caption is above the search' ($hint -eq $null -and $foldersHead -ne $null -and (ScreenRect $sbox).Top -ge (ScreenRect $foldersHead).Bottom)
 V10Check 'item 7: and directly above the tree (under 20 px between)' (((ScreenRect $tree).Top - (ScreenRect $sbox).Bottom) -lt 20)
-$topPanel = (Get $f '_tabs').Parent
-$hasSearch = $false; foreach ($c in $topPanel.Controls) { if ($c.GetType().Name -eq 'SearchBox') { $hasSearch = $true } }
-V10Check 'item 7: the top bar holds no search box any more' (-not $hasSearch)
+$nav = (Get $f '_tabs').psobject.BaseObject
+$hasSearch = $false; foreach ($c in $nav.Controls) { if ($c.GetType().Name -eq 'SearchBox') { $hasSearch = $true } }
+V10Check 'item 7: the left nav holds no search box' (-not $hasSearch)
 $n0 = $libGrid.Rows.Count
 $sbox.Text = 'Bushy'; Pump 900
 V10Check 'item 7: typing in the moved box still filters the library' ($libGrid.Rows.Count -gt 0 -and $libGrid.Rows.Count -lt $n0)
@@ -1818,12 +1819,14 @@ V18Check 'notes wrap and the row grows to fit' ($gg.Columns['note'].DefaultCellS
 V18Check 'the select column is named sel and headed Select' ($gg.Columns['sel'].HeaderText -eq 'Select')
 $guidedBtn = @(AllCtl17 $f | ? { $_.AccessibleName -eq 'Guided cleanup' })
 $libTab = (Get $f '_tabButtons')['lib']
-$guidedFirst = $false
-if ($guidedBtn.Count -eq 1 -and $libTab -ne $null -and $guidedBtn[0].Parent -eq $libTab.Parent) {
-  $bar = $guidedBtn[0].Parent
-  $guidedFirst = $bar.Controls.GetChildIndex($guidedBtn[0].psobject.BaseObject) -eq 0 -and $bar.Controls.GetChildIndex($libTab) -eq 1 -and $guidedBtn[0].Left -lt $libTab.Left
+$toolsBody = (Get $f '_toolsBody').psobject.BaseObject
+$guidedInTools = $false
+if ($guidedBtn.Count -eq 1 -and $toolsBody -ne $null) {
+  $p = $guidedBtn[0].Parent
+  while ($p -ne $null) { if ($p -eq $toolsBody) { $guidedInTools = $true; break }; $p = $p.Parent }
 }
-V18Check 'Guided cleanup is the first button on the left, before Library, and it is not pressed' ($guidedBtn.Count -eq 1 -and $guidedBtn[0].Text -like 'Guided cleanup*' -and $guidedFirst)
+$guidedNotNav = $guidedBtn.Count -eq 1 -and $libTab -ne $null -and $guidedBtn[0].Parent -ne $libTab.Parent
+V18Check 'Guided cleanup is in the Tools group, not a nav item, and it is not pressed' ($guidedBtn.Count -eq 1 -and $guidedBtn[0].Text -like 'Guided cleanup*' -and $guidedInTools -and $guidedNotNav)
 Shot $gd '152-guided-cleanup'
 Call $gd 'ShowStep' @(2); Pump 400
 $seriesOff = $false; $newestOn = $false
@@ -1855,6 +1858,64 @@ Shot $gd '154-guided-families-round-2'
 $wheelOn = [bool]$DL.GetMethod('HasCappedWheel').Invoke($null, @($gg))
 V18Check 'the guided grid has the capped mouse wheel' $wheelOn
 $gd.Close(); $gd.Dispose(); Pump 200
+
+# ---- phase 01: shell, left nav, collapse, header gaps. New shots numbered after 154. ----
+function P01Check($name, [bool]$ok) { if (-not $ok) { throw "phase 01 check failed: $name" }; Write-Host "ok  $name" }
+Call $f 'ShowTab' @('lib'); Call $f 'CloseDetail' @(); Pump 400
+$f.GetType().GetMethod('ClearScripts', $BF).Invoke($f, @()) | Out-Null; Pump 400
+$navLib = (Get $f '_tabButtons')['lib']
+$navDup = (Get $f '_tabButtons')['dup']
+$navProj = (Get $f '_tabButtons')['proj']
+P01Check 'nav items are Library, Duplicates, Projections, History, Publish' (
+  $navLib.Text -eq 'Library' -and $navDup.Text -match '^Duplicates' -and $navProj.Text -match '^Projections' -and
+  ((Get $f '_tabButtons')['hist'].Text -eq 'History') -and ((Get $f '_tabButtons')['work'].Text -eq 'Publish') -and
+  $navLib.Parent.Controls.GetChildIndex($navLib) -eq 0 -and $navDup.Parent.Controls.GetChildIndex($navDup) -eq 1)
+P01Check 'Library is the active nav item' ($navLib.Active -eq $true)
+$rightSplit = (Get $f '_rightSplit').psobject.BaseObject
+P01Check 'the right details pane is collapsed' ($rightSplit.Panel2Collapsed -eq $true)
+$leftSplit = (Get $f '_leftSplit').psobject.BaseObject
+P01Check 'the left pane is at least 240 px' ($leftSplit.SplitterDistance -ge 240)
+Shot $f '155-library-shell-nav'
+$folderNode = $null
+$treeP = (Get $f '_folders').psobject.BaseObject
+if ($treeP.Nodes.Count -gt 0 -and $treeP.Nodes[0].Nodes.Count -gt 0) { $folderNode = $treeP.Nodes[0].Nodes[0] }
+if ($folderNode -ne $null) { $treeP.SelectedNode = $folderNode; Pump 600 }
+Shot $f '156-library-folder-selected'
+$f.GetType().GetMethod('ToggleScript', $BF).Invoke($f, [object[]]@('FS')) | Out-Null; Pump 700
+Shot $f '157-library-local-script-filter'
+$f.GetType().GetMethod('ClearScripts', $BF).Invoke($f, @()) | Out-Null; Pump 400
+Call $f 'ShowTab' @('dup'); Pump 800; Shot $f '158-nav-duplicates'
+P01Check 'Duplicates nav item is active after the click' (((Get $f '_tabButtons')['dup'].Active) -eq $true)
+Call $f 'ShowTab' @('proj'); Pump 800; Shot $f '159-nav-projections'
+Call $f 'ShowTab' @('hist'); Pump 800; Shot $f '160-nav-history'
+Call $f 'ShowTab' @('work'); Pump 600; Shot $f '161-nav-publish'
+Call $f 'ShowTab' @('lib'); Pump 400
+if ($bushy -ne $null) { Call $f 'ShowDetail' @($bushy); Pump 700; Shot $f '162-details-page'; Call $f 'CloseDetail' @(); Pump 400 }
+$toolsHead = (Get $f '_toolsHead').psobject.BaseObject
+$foldersHeadP = (Get $f '_foldersHead').psobject.BaseObject
+$scriptsHead = (Get $f '_scriptsHead').psobject.BaseObject
+$toolsH0 = (Get $f '_toolsSection').psobject.BaseObject.Height
+ClickAt $toolsHead 12 12; Pump 300
+P01Check 'Tools collapses' ((Get $f '_toolsBody').Visible -eq $false -and (Get $f '_toolsSection').Height -lt $toolsH0)
+Shot $f '163-tools-collapsed'
+ClickAt $toolsHead 12 12; Pump 300
+P01Check 'Tools expands again' ((Get $f '_toolsBody').Visible -eq $true)
+ClickAt $foldersHeadP 12 12; Pump 300
+P01Check 'Folders collapses' ((Get $f '_foldersBody').Visible -eq $false)
+Shot $f '164-folders-collapsed'
+ClickAt $foldersHeadP 12 12; Pump 300
+ClickAt $scriptsHead 12 12; Pump 300
+P01Check 'Scripts collapses' ((Get $f '_scriptsBody').Visible -eq $false)
+Shot $f '165-scripts-collapsed'
+ClickAt $scriptsHead 12 12; Pump 300
+$libHeadP = (Get $f '_libHead').psobject.BaseObject
+$libGridP = (Get $f '_grid').psobject.BaseObject
+P01Check 'library head gap is at least 12 px with no script filter' (((ScreenRect $libGridP).Top - (ScreenRect $libHeadP).Bottom) -ge 0 -and $libHeadP.Padding.Bottom -ge 12)
+$f.Size = New-Object System.Drawing.Size 1000, 600; Pump 500
+Shot $f '166-narrow-1000x600'
+P01Check 'narrow window still shows the left nav and the library grid' ($navLib.Visible -and $libGridP.Visible -and $f.Width -ge 1000)
+$f.Size = New-Object System.Drawing.Size 1360, 840; Pump 400
+Shot $f '167-library-default-size'
 
 Remove-Item $f17 -Recurse -Force -ErrorAction SilentlyContinue
 Call $f 'RefreshIndex' @(); Pump 4000
