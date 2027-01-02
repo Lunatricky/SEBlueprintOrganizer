@@ -54,6 +54,7 @@ namespace SEBlueprintOrganizer
         string _folderQuery = "";
         Button _btnRescanLibrary;
         Panel _libSearchRow;
+        TableLayoutPanel _libTitleRow;
         ToolStripStatusLabel _status, _statusRight;
         ToolStripButton _abortBtn;
         /// <summary>v12: the stop request of the batch that is running (delete, clear nested projections), null when none.</summary>
@@ -72,7 +73,7 @@ namespace SEBlueprintOrganizer
         Label _libTitle, _libSub;
         FlowLayoutPanel _scriptBar;
         Button _btnUpdateAll;
-        Panel _libHead;
+        TableLayoutPanel _libHead;
 
         public OrganizerForm(AppSettings s)
         {
@@ -311,25 +312,6 @@ namespace SEBlueprintOrganizer
                 "\n\nCommand line: bpo help", AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Information)));
             menu.Items.Add(file); menu.Items.Add(tools); menu.Items.Add(help);
 
-            var top = new Panel { Dock = DockStyle.Top, Height = 46, BackColor = Theme.Side, Padding = new Padding(10, 8, 10, 6) };
-            _tabs = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, BackColor = Theme.Side };
-            var guided = Theme.Button("Guided cleanup…");
-            guided.AccessibleName = "Guided cleanup";
-            guided.Margin = new Padding(0, 0, 18, 0);   // first on the left; the gap keeps it off the Library tab
-            guided.Click += (o, e) => ShowGuidedCleanup(false);
-            _tabs.Controls.Add(guided);
-            foreach (var t in new[] { "lib|Library", "dup|Duplicates", "proj|Projections", "hist|History", "work|Publish" })
-            {
-                var parts = t.Split('|');
-                var key = parts[0];
-                var b = new Button { Text = parts[1], FlatStyle = FlatStyle.Flat, AutoSize = true, Padding = new Padding(10, 2, 10, 2), Margin = new Padding(0, 0, 4, 0), Cursor = Cursors.Hand, BackColor = Theme.Side, ForeColor = Theme.Dim };
-                b.FlatAppearance.BorderSize = 0;
-                b.Click += (o, e) => ShowTab(key);
-                _tabButtons[key] = b;
-                _tabs.Controls.Add(b);
-            }
-            top.Controls.Add(_tabs);
-
             var ss = new StatusStrip { BackColor = Theme.Side, ForeColor = Theme.Dim, Renderer = new ToolStripProfessionalRenderer(new DarkColors()), SizingGrip = false };
             _status = new ToolStripStatusLabel { Spring = true, TextAlign = ContentAlignment.MiddleLeft, ForeColor = Theme.Dim };
             _statusRight = new ToolStripStatusLabel { ForeColor = Theme.Dim };
@@ -339,9 +321,9 @@ namespace SEBlueprintOrganizer
 
             _content = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg };
             BuildBanner();
+            BuildShell();
             Controls.Add(_content);
             Controls.Add(_banner);
-            Controls.Add(top);
             Controls.Add(menu);
             Controls.Add(ss);
             MainMenuStrip = menu;
@@ -363,17 +345,9 @@ namespace SEBlueprintOrganizer
         internal void ShowTab(string key)
         {
             _tab = key;
-            foreach (var kv in _tabButtons)
-            {
-                var on = kv.Key == key;
-                kv.Value.BackColor = on ? Theme.Sel : Theme.Side;
-                kv.Value.ForeColor = on ? Theme.Acc : Theme.Dim;
-            }
-            _content.SuspendLayout();
-            _content.Controls.Clear();
+            PaintNav();
             var p = key == "lib" ? (_detailEntry != null ? _detailPanel : _libPanel) : key == "dup" ? _dupPanel : key == "proj" ? _projPanel : key == "hist" ? _histPanel : _workPanel;
-            _content.Controls.Add(p);
-            _content.ResumeLayout();
+            ShowPage(p);
             if (_busy <= 0) ResetBusyCursors();   // v16: a tab that was switched out while a job ran still has the wait cursor on
             else BusyCursor.On(p);                // v16: a tab shown while a job runs shows it too (BusyCursor.Off clears it with the rest)
             if (key == "hist") LoadHistory();
@@ -577,10 +551,8 @@ namespace SEBlueprintOrganizer
         {
             _libPanel = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg };
 
-            // left: the Blueprints folder tree only
-            var side = new Panel { Dock = DockStyle.Left, Width = 250, BackColor = Theme.Side, Padding = new Padding(8, 8, 8, 8) };
-            var folderLabel = new Label { Text = "BLUEPRINTS", Dock = DockStyle.Top, Height = 24, ForeColor = Theme.Dim, Font = new Font("Segoe UI Semibold", 8f), TextAlign = ContentAlignment.BottomLeft };
-            var folderHint = new Label { Text = "Click a folder to list it (clears the script filter).", Dock = DockStyle.Top, Height = 34, ForeColor = Theme.Dim, Font = new Font("Segoe UI", 8f) };
+            // left pane: the Blueprints folder tree (caption and hint live on the Folders section)
+            var side = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Side, Padding = new Padding(0, 4, 0, 0) };
             _folders = new TreeView { Dock = DockStyle.Fill, BackColor = Theme.Side, ForeColor = Theme.Txt, BorderStyle = BorderStyle.None, HideSelection = false, FullRowSelect = true, ShowLines = false, ItemHeight = 22 };
             _folders.AccessibleName = "Blueprint folders";
             // the folder search sits right above the folder tree, under the explanation text; the blueprint search is above the blueprint list
@@ -596,11 +568,9 @@ namespace SEBlueprintOrganizer
             _folders.NodeMouseClick += (o, e) => { if (!_syncing && e.Button == MouseButtons.Left && e.Node == _folders.SelectedNode && e.X >= e.Node.Bounds.Left) SelectFolderNode(e.Node); };
             side.Controls.Add(_folders);
             side.Controls.Add(searchHost);
-            side.Controls.Add(folderHint);
-            side.Controls.Add(folderLabel);
 
-            // right: scripts (projects) - tick one or more to filter, bulk update, add and close project
-            var right = new Panel { Dock = DockStyle.Right, Width = 300, BackColor = Theme.Side, Padding = new Padding(8, 8, 8, 8) };
+            // scripts (projects) - select one or more to filter, bulk update, add and close project
+            var right = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Side, Padding = new Padding(0, 4, 0, 0) };
             var scriptsLabel = new Label { Text = "Select scripts to filter blueprints", Dock = DockStyle.Top, Height = 24, ForeColor = Theme.Dim, Font = new Font("Segoe UI Semibold", 8f), TextAlign = ContentAlignment.BottomLeft };
             var matchBar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 34, WrapContents = false, BackColor = Theme.Side, Padding = new Padding(0, 2, 0, 0) };
             _matchAll = new RadioButton { Text = "All of them", AutoSize = true, Checked = true, ForeColor = Theme.Txt, Margin = new Padding(0, 5, 6, 0), AccessibleName = "Match all selected scripts" };
@@ -744,44 +714,65 @@ namespace SEBlueprintOrganizer
             LayoutScriptButtons();
 
             var main = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg, Padding = new Padding(14, 10, 14, 6) };
-            _libHead = new Panel { Dock = DockStyle.Top, Height = 92, BackColor = Theme.Bg };
+            _libHead = new TableLayoutPanel { Dock = DockStyle.Top, ColumnCount = 1, RowCount = 3, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, BackColor = Theme.Bg, Padding = new Padding(0, 0, 0, UiLayout.ButtonGap) };
+            _libHead.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            _libHead.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            _libHead.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            _libHead.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             var head = _libHead;
-            _libTitle = new Label { Text = "All blueprints", AutoSize = true, Font = new Font("Segoe UI Semibold", 13f), ForeColor = Theme.Txt, Location = new Point(0, 0) };
-            _libSub = new Label { Text = "", AutoSize = true, ForeColor = Theme.Dim, Location = new Point(2, 28) };
-            _scriptBar = new FlowLayoutPanel { Location = new Point(0, 50), AutoSize = true, WrapContents = false, BackColor = Theme.Bg };
+            _libTitle = new Label { Text = "All blueprints", AutoSize = true, Font = new Font("Segoe UI Semibold", 13f), ForeColor = Theme.Txt, Margin = new Padding(0) };
+            _libSub = new Label { Text = "", AutoSize = true, ForeColor = Theme.Dim, Margin = new Padding(2, 4, 0, 0) };
+            _scriptBar = new FlowLayoutPanel { AutoSize = true, WrapContents = true, BackColor = Theme.Bg, Margin = new Padding(0, UiLayout.ControlGap, 0, 0), Visible = false };
             _btnUpdateAll = Theme.Button("Update all selected", true);
             _btnUpdateAll.Click += (o, e) => UpdateTicked();
             var bTick = Theme.Button("Select all"); bTick.Click += (o, e) => { _unticked.Clear(); RebuildGrid(); };
             var bUntick = Theme.Button("Select none"); bUntick.Click += (o, e) => { foreach (var x in VisibleEntries()) _unticked.Add(x.Path); RebuildGrid(); };
             var bStatic = Theme.Button("Static test selected"); bStatic.Click += (o, e) => StaticTicked();
             _scriptBar.Controls.AddRange(new Control[] { _btnUpdateAll, bTick, bUntick, bStatic, Theme.Label("Each selected blueprint gets its own snapshot, Custom Data merge and result.", Theme.Dim) });
-            head.Controls.Add(_libTitle); head.Controls.Add(_libSub); head.Controls.Add(_scriptBar);
-            var thumbs = new CheckBox { Text = "Thumbnails", AutoSize = true, ForeColor = Theme.Dim, Anchor = AnchorStyles.Top | AnchorStyles.Right, AccessibleName = "Thumbnails" };
-            thumbs.Location = new Point(head.Width - 110, 4);
+            var thumbs = new CheckBox { Text = "Thumbnails", AutoSize = true, ForeColor = Theme.Dim, AccessibleName = "Thumbnails", Margin = new Padding(UiLayout.ControlGap, 4, 0, 0) };
             thumbs.CheckedChanged += (o, e) => ToggleThumbs(thumbs.Checked);
-            head.Controls.Add(thumbs);
             _thumbToggle = thumbs;
-            _b5Only = new CheckBox { Text = "Missing or outdated .sbcB5", AutoSize = true, ForeColor = Theme.Dim, Anchor = AnchorStyles.Top | AnchorStyles.Right, AccessibleName = "Missing or outdated .sbcB5 only" };
-            _b5Only.Location = new Point(head.Width - 260, 4);
+            _b5Only = new CheckBox { Text = "Missing or outdated .sbcB5", AutoSize = true, ForeColor = Theme.Dim, AccessibleName = "Missing or outdated .sbcB5 only", Margin = new Padding(0, 4, 0, 0) };
             new ToolTip().SetToolTip(_b5Only, "bp.sbcB5 is the copy of bp.sbc that Space Engineers reads first for local blueprints. Shows only blueprints where it is missing (harmless: the game writes it the next time it loads the blueprint) or outdated, meaning older than bp.sbc (the game can then load the old content; delete it, with a snapshot first, and the game rebuilds it).");
             _b5Only.CheckedChanged += (o, e) => { _b5Filter = _b5Only.Checked; RebuildGrid(); };
-            head.Controls.Add(_b5Only);
+
+            _libTitleRow = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, RowCount = 1, BackColor = Theme.Bg, Margin = new Padding(0) };
+            _libTitleRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            _libTitleRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            var titles = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Theme.Bg, Margin = new Padding(0) };
+            titles.Controls.Add(_libTitle); titles.Controls.Add(_libSub);
+            var headFilters = new FlowLayoutPanel { AutoSize = true, WrapContents = true, FlowDirection = FlowDirection.LeftToRight, BackColor = Theme.Bg, Margin = new Padding(0), Anchor = AnchorStyles.Top | AnchorStyles.Right };
+            headFilters.Controls.Add(_b5Only); headFilters.Controls.Add(thumbs);
+            _libTitleRow.Controls.Add(titles, 0, 0);
+            _libTitleRow.Controls.Add(headFilters, 1, 0);
+            head.Controls.Add(_libTitleRow, 0, 0);
+            head.Controls.Add(_scriptBar, 0, 1);
+            _scriptBar.Visible = false;
 
             // blueprint search directly above the blueprint list, with the Rescan library button (same as File > Refresh library and F5)
-            _searchBox = new SearchBox("Search name, family, tag, code, folder", "Search blueprints") { Width = 320 };
+            _searchBox = new SearchBox("Search name, family, tag, code, folder", "Search blueprints") { Width = 320, Margin = new Padding(0) };
             var searchTimer = new Timer { Interval = 250 };
             searchTimer.Tick += (o, e) => { searchTimer.Stop(); _search = _searchBox.Text.Trim(); if (_tab != "lib") ShowTab("lib"); RebuildGrid(); };
             _searchBox.TextChanged += (o, e) => { searchTimer.Stop(); searchTimer.Start(); };
             _btnRescanLibrary = Theme.Button("Rescan library");
             _btnRescanLibrary.AccessibleName = "Rescan library";
+            _btnRescanLibrary.Margin = new Padding(0);
             var ltip = new ToolTip();
             ltip.SetToolTip(_btnRescanLibrary, "Read the blueprint library again (same as File > Refresh library and F5). Progress shows in the banner and the status bar.");
             _btnRescanLibrary.Click += (o, e) => RescanLibrary();
-            _libSearchRow = new Panel { BackColor = Theme.Bg, Height = 32 };
-            _libSearchRow.Controls.Add(_searchBox);
-            _libSearchRow.Controls.Add(_btnRescanLibrary);
-            head.Controls.Add(_libSearchRow);
+            var searchRow = new TableLayoutPanel { ColumnCount = 2, RowCount = 1, AutoSize = true, BackColor = Theme.Bg, Margin = new Padding(0, UiLayout.ControlGap, 0, 0) };
+            searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            _searchBox.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top;
+            _searchBox.Margin = new Padding(0, 0, UiLayout.ControlGap, 0);
+            _searchBox.AutoSize = false;
+            searchRow.Controls.Add(_searchBox, 0, 0);
+            searchRow.Controls.Add(_btnRescanLibrary, 1, 0);
+            _libSearchRow = searchRow;
+            head.Controls.Add(searchRow, 0, 2);
             head.SizeChanged += (o, e) => PlaceLibrarySearch();
+            PlaceLibrarySearch();
+            HeadLayout.FitHead(_libHead);
 
             _grid = new DataGridView();
             Theme.StyleGrid(_grid);
@@ -820,8 +811,7 @@ namespace SEBlueprintOrganizer
             main.Controls.Add(_grid);
             main.Controls.Add(head);
             _libPanel.Controls.Add(main);
-            _libPanel.Controls.Add(side);
-            _libPanel.Controls.Add(right);
+            AttachLibrarySidePanels(side, right);
         }
 
         void SelectFolderNode(TreeNode node)

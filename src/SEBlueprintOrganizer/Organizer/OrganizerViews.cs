@@ -200,11 +200,7 @@ namespace SEBlueprintOrganizer
             else FillSetups();
             _dApply.Enabled = codes.Any(HasRecipe);
 
-            if (_tab == "lib")
-            {
-                _content.Controls.Clear();
-                _content.Controls.Add(_detailPanel);
-            }
+            if (_tab == "lib") ShowPage(_detailPanel);
             SetStatus(e.Path);
         }
 
@@ -333,7 +329,7 @@ namespace SEBlueprintOrganizer
                 !ChoiceDialog.YesCancel(this, "Discard the unsaved notes file changes on " + _detailEntry.Name + "?", AppTitle, true, "Discard")) return;
             _detailEntry = null;
             _detailDirty = false;
-            if (_tab == "lib") { _content.Controls.Clear(); _content.Controls.Add(_libPanel); }
+            if (_tab == "lib") ShowPage(_libPanel);
         }
 
         // ---------- duplicates ----------

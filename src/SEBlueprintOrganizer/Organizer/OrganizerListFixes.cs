@@ -133,17 +133,26 @@ namespace SEBlueprintOrganizer
 
         // ---------- blueprint search row + Rescan library ----------
 
-        /// <summary>Puts the blueprint search row directly above the blueprint list, under the title, subtitle and (when shown) the script update bar.</summary>
+        /// <summary>The blueprint search row sits in the library head layout, under the title, subtitle and (when shown) the script update bar. Width follows the head; no absolute positions.</summary>
         void PlaceLibrarySearch()
         {
-            if (_libSearchRow == null || _libHead == null) return;
-            var top = _libSub.Bottom + 6;
-            if (_code != null) top = Math.Max(top, _scriptBar.Bottom + 6);
-            _libSearchRow.SetBounds(0, top, _libHead.ClientSize.Width, 32);
-            var bh = _btnRescanLibrary.Height;
-            _btnRescanLibrary.Location = new Point(Math.Max(0, _libSearchRow.Width - _btnRescanLibrary.Width), Math.Max(0, (32 - bh) / 2));
-            var sw = Math.Min(360, Math.Max(160, _btnRescanLibrary.Left - UiLayout.ControlGap));
-            _searchBox.SetBounds(0, Math.Max(0, (32 - _searchBox.Height) / 2), sw, _searchBox.Height);
+            if (_libSearchRow == null || _libHead == null || _searchBox == null || _btnRescanLibrary == null) return;
+            var host = _libHead.Parent;
+            var w = host == null ? _libHead.Width : Math.Max(160, host.ClientSize.Width - host.Padding.Horizontal);
+            if (w > 0)
+            {
+                if (_libHead.Width != w) _libHead.Width = w;
+                if (_libTitleRow != null && _libTitleRow.Width != w) _libTitleRow.Width = w;
+                if (_scriptBar != null && _scriptBar.Width != w) _scriptBar.Width = w;
+                if (_libSearchRow.Width != w) _libSearchRow.Width = w;
+            }
+            var bh = Math.Max(_btnRescanLibrary.Height, _btnRescanLibrary.PreferredSize.Height);
+            _searchBox.AutoSize = false;
+            _searchBox.MinimumSize = new Size(160, bh);
+            if (_searchBox.Height != bh) _searchBox.Height = bh;
+            var sw = Math.Max(160, _libSearchRow.ClientSize.Width - _btnRescanLibrary.Width - UiLayout.ControlGap);
+            if (_searchBox.Width != sw) _searchBox.Width = sw;
+            _libSearchRow.PerformLayout();
         }
 
         /// <summary>"Rescan library": the same as File > Refresh library and F5. The button stays disabled while the library is being read.</summary>
