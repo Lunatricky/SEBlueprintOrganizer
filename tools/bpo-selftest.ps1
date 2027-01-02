@@ -228,7 +228,7 @@ $proj = { param($name, $x, $inner) "<MyObjectBuilder_CubeBlock xsi:type=`"MyObje
 $bomblet = & $grid 'MyObjectBuilder_CubeGrid' 'Bomblet' ((& $blk 'MyObjectBuilder_CubeBlock' 'SmallBlockArmorBlock' 0) + (& $blk 'MyObjectBuilder_CubeBlock' 'SmallBlockArmorBlock' 1))
 $missile = & $grid 'MyObjectBuilder_CubeGrid' 'Missile' ((& $blk 'MyObjectBuilder_CubeBlock' 'SmallBlockArmorBlock' 0) + (& $proj 'Inner printer' 1 $bomblet))
 $carrier = & $grid 'CubeGrid' 'Carrier' ((& $blk 'MyObjectBuilder_CubeBlock' 'LargeBlockArmorBlock' 0) + (& $proj 'Printer' 2 $missile))
-$xml = "<?xml version=`"1.0`"?>`n<Definitions xmlns:xsd=`"http://www.w3.org/2001/XMLSchema`" xmlns:xsi=`"http://www.w3.org/2001/XMLSchema-instance`"><ShipBlueprints><ShipBlueprint xsi:type=`"MyObjectBuilder_ShipBlueprintDefinition`"><Id Type=`"MyObjectBuilder_ShipBlueprintDefinition`" Subtype=`"Carrier`" /><DisplayName>Morto</DisplayName><CubeGrids>$carrier</CubeGrids></ShipBlueprint></ShipBlueprints></Definitions>"
+$xml = "<?xml version=`"1.0`"?>`n<Definitions xmlns:xsd=`"http://www.w3.org/2001/XMLSchema`" xmlns:xsi=`"http://www.w3.org/2001/XMLSchema-instance`"><ShipBlueprints><ShipBlueprint xsi:type=`"MyObjectBuilder_ShipBlueprintDefinition`"><Id Type=`"MyObjectBuilder_ShipBlueprintDefinition`" Subtype=`"Carrier`" /><DisplayName>SampleShip</DisplayName><CubeGrids>$carrier</CubeGrids></ShipBlueprint></ShipBlueprints></Definitions>"
 [IO.File]::WriteAllText("$local\Synthetic\Carrier\bp.sbc", $xml, (New-Object Text.UTF8Encoding $false))
 New-Item -ItemType Directory "$local\Synthetic\Carrier 2" -Force | Out-Null
 [IO.File]::WriteAllText("$local\Synthetic\Carrier 2\bp.sbc", $xml, (New-Object Text.UTF8Encoding $false))
@@ -573,7 +573,7 @@ function WriteBp9($dir, $gridId, $ids) {
   $blocks = ($ids | ForEach-Object { & $bk9 $_ $_ }) -join ''
   $g = "<CubeGrid><SubtypeName /><EntityId>$gridId</EntityId><GridSizeEnum>Large</GridSizeEnum><CubeBlocks>$blocks</CubeBlocks><DisplayName>g</DisplayName></CubeGrid>"
   $name = Split-Path $dir -Leaf
-  $x9 = "<?xml version=`"1.0`"?>`n<Definitions xmlns:xsd=`"http://www.w3.org/2001/XMLSchema`" xmlns:xsi=`"http://www.w3.org/2001/XMLSchema-instance`"><ShipBlueprints><ShipBlueprint xsi:type=`"MyObjectBuilder_ShipBlueprintDefinition`"><Id Type=`"MyObjectBuilder_ShipBlueprintDefinition`" Subtype=`"$name`" /><DisplayName>Morto</DisplayName><CubeGrids>$g</CubeGrids></ShipBlueprint></ShipBlueprints></Definitions>"
+  $x9 = "<?xml version=`"1.0`"?>`n<Definitions xmlns:xsd=`"http://www.w3.org/2001/XMLSchema`" xmlns:xsi=`"http://www.w3.org/2001/XMLSchema-instance`"><ShipBlueprints><ShipBlueprint xsi:type=`"MyObjectBuilder_ShipBlueprintDefinition`"><Id Type=`"MyObjectBuilder_ShipBlueprintDefinition`" Subtype=`"$name`" /><DisplayName>SampleShip</DisplayName><CubeGrids>$g</CubeGrids></ShipBlueprint></ShipBlueprints></Definitions>"
   [IO.File]::WriteAllText("$dir\bp.sbc", $x9, (New-Object Text.UTF8Encoding $false))
 }
 WriteBp9 "$local\Near\Frigate" 7001 (5001..5010)
@@ -660,7 +660,7 @@ function WriteBpMulti($dir, $grids) {   # $grids: list of @(gridId, ids)
   New-Item -ItemType Directory $dir -Force | Out-Null
   $gs = ($grids | ForEach-Object { $blocks = ($_[1] | ForEach-Object { & $bk9 $_ $_ }) -join ''; "<CubeGrid><SubtypeName /><EntityId>$($_[0])</EntityId><GridSizeEnum>Large</GridSizeEnum><CubeBlocks>$blocks</CubeBlocks><DisplayName>g</DisplayName></CubeGrid>" }) -join ''
   $name = Split-Path $dir -Leaf
-  $x9 = "<?xml version=`"1.0`"?>`n<Definitions xmlns:xsd=`"http://www.w3.org/2001/XMLSchema`" xmlns:xsi=`"http://www.w3.org/2001/XMLSchema-instance`"><ShipBlueprints><ShipBlueprint xsi:type=`"MyObjectBuilder_ShipBlueprintDefinition`"><Id Type=`"MyObjectBuilder_ShipBlueprintDefinition`" Subtype=`"$name`" /><DisplayName>Morto</DisplayName><CubeGrids>$gs</CubeGrids></ShipBlueprint></ShipBlueprints></Definitions>"
+  $x9 = "<?xml version=`"1.0`"?>`n<Definitions xmlns:xsd=`"http://www.w3.org/2001/XMLSchema`" xmlns:xsi=`"http://www.w3.org/2001/XMLSchema-instance`"><ShipBlueprints><ShipBlueprint xsi:type=`"MyObjectBuilder_ShipBlueprintDefinition`"><Id Type=`"MyObjectBuilder_ShipBlueprintDefinition`" Subtype=`"$name`" /><DisplayName>SampleShip</DisplayName><CubeGrids>$gs</CubeGrids></ShipBlueprint></ShipBlueprints></Definitions>"
   [IO.File]::WriteAllText("$dir\bp.sbc", $x9, (New-Object Text.UTF8Encoding $false))
 }
 # like Daniel's Turret 4 railgun: the full turret has 3 grids, the newer "hinge part" is only the top subgrid
@@ -892,7 +892,7 @@ function Write-V18Bp($dir, $grids, $when) {
   }
   $leaf = [IO.Path]::GetFileName($dir.TrimEnd('\'))
   $esc = [System.Security.SecurityElement]::Escape($leaf)
-  $x9 = "<?xml version=`"1.0`"?>`r`n<Definitions xmlns:xsd=`"http://www.w3.org/2001/XMLSchema`" xmlns:xsi=`"http://www.w3.org/2001/XMLSchema-instance`"><ShipBlueprints><ShipBlueprint xsi:type=`"MyObjectBuilder_ShipBlueprintDefinition`"><Id Type=`"MyObjectBuilder_ShipBlueprintDefinition`" Subtype=`"$esc`" /><DisplayName>Morto</DisplayName><CubeGrids>$($sbXml.ToString())</CubeGrids></ShipBlueprint></ShipBlueprints></Definitions>"
+  $x9 = "<?xml version=`"1.0`"?>`r`n<Definitions xmlns:xsd=`"http://www.w3.org/2001/XMLSchema`" xmlns:xsi=`"http://www.w3.org/2001/XMLSchema-instance`"><ShipBlueprints><ShipBlueprint xsi:type=`"MyObjectBuilder_ShipBlueprintDefinition`"><Id Type=`"MyObjectBuilder_ShipBlueprintDefinition`" Subtype=`"$esc`" /><DisplayName>SampleShip</DisplayName><CubeGrids>$($sbXml.ToString())</CubeGrids></ShipBlueprint></ShipBlueprints></Definitions>"
   $sbc = Join-Path $dir 'bp.sbc'
   [IO.File]::WriteAllText($sbc, $x9, (New-Object Text.UTF8Encoding $false))
   if ($when) { (Get-Item -LiteralPath $sbc).LastWriteTimeUtc = [datetime]::SpecifyKind([datetime]$when, 'Utc') }

@@ -6,7 +6,7 @@
     4. zips it to publish\SEBlueprintOrganizer-<version>-<date>.zip (unzip anywhere; updating keeps data\),
     5. deploys that folder to your own copy (-Dest). data\ in the destination is never overwritten. When the destination has no data\ yet,
        the settings are carried over from -CarryFrom (an older copy) by COPYING; the older folder is never modified.
-  Usage: powershell -ExecutionPolicy Bypass -File tools\publish.ps1 [-Dest C:\Users\Morto\Tools\SEBlueprintOrganizer] [-CarryFrom C:\Users\Morto\Tools\SETest]
+  Usage: powershell -ExecutionPolicy Bypass -File tools\publish.ps1 [-Dest C:\Users\[UserName]\Tools\SEBlueprintOrganizer] [-CarryFrom C:\Users\[UserName]\Tools\SETest]
                                                                      [-NoDeploy] [-SkipTests] [-Config Release]
 #>
 param(

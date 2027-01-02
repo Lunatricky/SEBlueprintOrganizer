@@ -202,7 +202,7 @@ namespace SEBlueprintOrganizer.Core.Tests
         {
             Directory.CreateDirectory(dir);
             var xml = "<?xml version=\"1.0\"?>\n<Definitions xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\" xmlns:xsi=\"" + Xsi + "\"><ShipBlueprints><ShipBlueprint xsi:type=\"MyObjectBuilder_ShipBlueprintDefinition\"><Id Type=\"MyObjectBuilder_ShipBlueprintDefinition\" Subtype=\""
-                + Path.GetFileName(dir) + "\" /><DisplayName>Morto</DisplayName><CubeGrids>" + string.Concat(grids) + "</CubeGrids></ShipBlueprint></ShipBlueprints></Definitions>";
+                + Path.GetFileName(dir) + "\" /><DisplayName>SampleShip</DisplayName><CubeGrids>" + string.Concat(grids) + "</CubeGrids></ShipBlueprint></ShipBlueprints></Definitions>";
             File.WriteAllText(Path.Combine(dir, "bp.sbc"), xml, new UTF8Encoding(false));
             return dir;
         }

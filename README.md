@@ -37,7 +37,7 @@ Top tabs: **Library**, **Duplicates**, **Projections**, **History**, **Publish**
   powershell -ExecutionPolicy Bypass -File tools\publish.ps1
   ```
 
-  `tools\publish.ps1` builds Release with the VS 2022 msbuild (found with vswhere), **runs the unit tests (a failing test stops the publish)**, lays the folder out in `publish\SEBlueprintOrganizer`, zips it to `publish\SEBlueprintOrganizer-<version>-<date>.zip` and deploys it to your own copy, `C:\Users\Morto\Tools\SEBlueprintOrganizer` (`-Dest` changes it; `-NoDeploy` only builds and zips; `-SkipTests` skips the tests). A running copy in the destination is asked to close first. The destination's `data\` is never overwritten. When it has no `data\` yet, the settings, index, titles and log are **copied** from an older copy (`-CarryFrom`, default `C:\Users\Morto\Tools\SETest`; that folder is only read, never changed).
+  `tools\publish.ps1` builds Release with the VS 2022 msbuild (found with vswhere), **runs the unit tests (a failing test stops the publish)**, lays the folder out in `publish\SEBlueprintOrganizer`, zips it to `publish\SEBlueprintOrganizer-<version>-<date>.zip` and deploys it to your own copy, `C:\Users\[UserName]\Tools\SEBlueprintOrganizer` (`-Dest` changes it; `-NoDeploy` only builds and zips; `-SkipTests` skips the tests). A running copy in the destination is asked to close first. The destination's `data\` is never overwritten. When it has no `data\` yet, the settings, index, titles and log are **copied** from an older copy (`-CarryFrom`, default `C:\Users\[UserName]\Tools\SETest`; that folder is only read, never changed).
 - The script projects themselves still build in VS 2019 (MDK 1.4 minify only runs there).
 
 ## Install and update
